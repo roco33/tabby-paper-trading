@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<!-- ============================================================
+  tabby · 模拟交易监控台的骨架（paper.py report 生成自包含单文件 HTML）
+  外观：深色行情终端，红涨绿跌。左侧是标签栏，右侧只显示当前标签的页面。
+  样式表、脚本与数据由 tabby/webreport.py 的 build 填入本文件里的占位符。
+  地址栏 # 后面是当前页面名，所以元素 id 不能与页面名同名（否则浏览器会滚到那个元素）。
+  ============================================================ -->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark">
+<title>模拟交易监控</title>
+<style>
+/* ============================================================
+   tabby · webreport.css —— 模拟交易监控台的样式（深色行情终端，红涨绿跌）
+   颜色全部走 :root 里的变量；脚本画图表时也从这里取，表格与图表共用一套色。
+   左侧标签栏固定不动，右侧内容随页面滚动，表头吸附在顶栏下方。
+   ============================================================ */
+:root{
+  color-scheme:dark;
+  --bg:#0b0f15; --panel:#10151d; --panel-2:#141b25; --side:#080b10;
+  --line:#1e2733; --line-2:#2c3847; --grid:#1a222d; --axis:#34404f;
+  --ink:#e8edf4; --mut:#9aa8bb; --dim:#74839a;
+  --up:#ff5964; --down:#2bc48a; --acc:#ffb545; --blue:#5b9cff;
+  --font:"Bahnschrift","DIN Alternate","Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Hiragino Sans GB","Noto Sans SC",sans-serif;
+  --mono:"Cascadia Mono",Consolas,ui-monospace,"SF Mono",Menlo,monospace;
+  --r:10px; --top:60px;
+}
+/* ---------- 基础 */
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 14px/1.6 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+b,strong{font-weight:600}
+button,input{font-family:inherit}
+::selection{background:rgba(255,181,69,.28)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:8px;border:2px solid var(--bg)}
+::-webkit-scrollbar-track{background:transparent}
+/* 涨跌：红色为正 / 上涨 / 买入，绿色为负 / 下跌 / 卖出，琥珀色只用于提醒和强调 */
+.up{color:var(--up)} .down{color:var(--down)} .flat{color:inherit} .warn{color:var(--acc)}
+/* ---------- 外壳：左侧标签栏 + 右侧内容 */
+.shell{display:grid;grid-template-columns:224px minmax(0,1fr);min-height:100vh}
+.side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;padding:18px 0 14px;
+  background:radial-gradient(260px 170px at -20px -30px,rgba(255,181,69,.13),transparent 70%) var(--side);border-right:1px solid var(--line)}
+.main{min-width:0;padding:0 24px 48px;background:radial-gradient(900px 380px at 82% -140px,rgba(255,181,69,.06),transparent 70%) no-repeat var(--bg)}
+.brand{display:flex;align-items:center;gap:10px;padding:0 18px 16px}
+.brand .mark{width:34px;height:34px;flex:none}
+.mk-u{fill:var(--up)} .mk-d{fill:var(--down)}
+.brand .t{font-size:15px;font-weight:700;line-height:1.3;letter-spacing:.02em;white-space:nowrap}
+.brand .s{font-size:10px;line-height:1.5;color:var(--dim);letter-spacing:.15em;white-space:nowrap}
+.acct{margin:0 12px 14px;padding:12px 12px 10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
+.acct .row{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;line-height:1.9}
+.acct .row span{color:var(--dim);flex:none}
+.acct .row b{font-weight:600;text-align:right;min-width:0}
+.navv{display:grid;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.navv .nv{display:flex;align-items:baseline;gap:8px}
+.navv .nv small{font-size:12px;color:var(--dim)}
+.navv .nv b{font-size:20px;line-height:1.1;font-weight:600}
+.navv .nv i{font-style:normal;font-size:12.5px;margin-left:auto}
+.navv #spark{display:block;line-height:0}
+/* 标签 */
+.nav{display:flex;flex-direction:column;gap:2px;padding:0 10px}
+.nav-i{position:relative;display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:8px;background:none;color:var(--mut);
+  font:600 13.5px/1.4 var(--font);text-align:left;cursor:pointer;transition:background .15s,color .15s}
+.nav-i svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.nav-i .badge{margin-left:auto;font:500 11.5px/1 var(--font);color:var(--dim);background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:3px 7px}
+.nav-i:hover{background:#10161f;color:var(--ink)}
+.nav-i.on{background:linear-gradient(90deg,rgba(255,181,69,.15),rgba(255,181,69,.02));color:var(--ink)}
+.nav-i.on::before{content:"";position:absolute;left:-10px;top:8px;bottom:8px;width:2px;border-radius:2px;background:var(--acc)}
+.nav-i.on svg{color:var(--acc)}
+.nav-i.on .badge{color:var(--acc);border-color:rgba(255,181,69,.4);background:rgba(255,181,69,.08)}
+.side-f{margin-top:auto;padding:12px 18px 0;border-top:1px solid var(--line);display:grid;gap:6px;font-size:12px;color:var(--mut)}
+.srow{display:flex;align-items:center;gap:8px}
+.srow.s{color:var(--dim);padding-left:16px}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--blue);box-shadow:0 0 0 3px rgba(91,156,255,.16)}
+.dot.amber{background:var(--acc);box-shadow:0 0 0 3px rgba(255,181,69,.18)}
+.dot.amber.pulse{animation:pulse 1.7s ease-out infinite}
+/* ---------- 顶栏：当前页面 + 常驻指标 */
+.top{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:24px;height:var(--top);margin:0 -24px;padding:0 24px 0 26px;
+  background:rgba(11,15,21,.82);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.top h1{margin:0;font-size:17px;font-weight:700;letter-spacing:.02em;white-space:nowrap}
+.ticks{display:flex;margin-left:auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+.ticks::-webkit-scrollbar{display:none}
+.tick{display:flex;align-items:baseline;gap:8px;padding:0 18px;border-left:1px solid var(--line);font-size:13px;white-space:nowrap}
+.tick:last-child{padding-right:0}
+.tick span{color:var(--dim)} .tick b{font-weight:600;font-size:15px}
+/* ---------- 页面与卡片 */
+.view{display:none;padding-top:18px}
+.view.on{display:block}
+.view h2{margin:22px 0 10px;font-size:15px;font-weight:700;letter-spacing:.01em}
+.card{margin-bottom:14px;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
+.card .t{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin-bottom:8px;font-size:14px;font-weight:700}
+.card .t > span:not(.readout){font-weight:400;font-size:12.5px;color:var(--dim)}
+.card svg{display:block}
+.readout{margin-left:auto;font-weight:500;font-size:12.5px;color:var(--mut);white-space:nowrap}
+.readout b{color:var(--ink);font-weight:600}
+.cols{display:grid;gap:14px;margin-bottom:14px}
+.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cols > .card{margin-bottom:0;min-width:0}
+.note{margin:8px 0 0;font-size:12px;line-height:1.7;color:var(--dim)}
+/* KPI：发丝线分隔的指标格 */
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;margin-bottom:14px;background:var(--line);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.kpi{min-width:0;padding:14px 16px 12px;background:var(--panel)}
+.kpi .v{font-size:26px;line-height:1.15;font-weight:600;white-space:nowrap;letter-spacing:.005em}
+.kpi .v small{margin-left:3px;font-size:13px;font-weight:500;color:var(--mut)}
+.kpi .k{margin-top:4px;font-size:12.5px;color:var(--mut)}
+.kpi .d{font-size:12px;color:var(--dim)}
+.lead{margin:0 0 14px;padding:12px 16px;font-size:14px;line-height:1.8;
+  background:linear-gradient(90deg,rgba(255,181,69,.09),rgba(255,181,69,0) 72%) var(--panel);border:1px solid var(--line);border-left:3px solid var(--acc);border-radius:var(--r)}
+.obs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.obs p{margin:0;padding:12px 16px;background:var(--panel);font-size:13px;line-height:1.75}
+.obs b{display:block;margin-bottom:2px;color:var(--acc)}
+/* ---------- 表格：表头吸附在顶栏下方，数字右对齐、等宽数位 */
+.tbl{margin-bottom:14px}
+.card .tbl{margin-bottom:0}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r)}
+th,td{padding:7px 10px;text-align:right;white-space:nowrap;vertical-align:middle;border-bottom:1px solid var(--line)}
+thead th{position:sticky;top:var(--top);z-index:5;background:var(--panel-2);color:var(--mut);font-weight:600;font-size:12.5px;line-height:1.5;
+  box-shadow:inset 0 1px 0 var(--line),0 1px 0 var(--line)}   /* 吸附在顶栏下方；卡片内的表与横向滚动的框内不吸附（见下面两处覆盖） */
+thead th:first-child{border-top-left-radius:var(--r)}
+thead th:last-child{border-top-right-radius:var(--r)}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:nth-child(even) td{background:rgba(255,255,255,.016)}
+tbody tr:hover td{background:rgba(255,255,255,.045)}
+tbody tr.sel td{background:rgba(255,181,69,.11)}
+tbody tr.sel td:first-child{box-shadow:inset 2px 0 0 var(--acc)}
+tbody tr.hl td{background:rgba(255,181,69,.08);font-weight:600}
+tr.click{cursor:pointer}
+th.l,td.l{text-align:left;font-weight:400}
+th.st{cursor:pointer;-webkit-user-select:none;user-select:none}   /* 可排序的表头（与侧栏的 .srow 无关） */
+th.st:hover{color:var(--acc)}
+th .ar{margin-left:3px;opacity:.7}
+table.tight th,table.tight td{padding:6px 8px;font-size:12.5px}
+.card table{border:0;border-radius:0;background:none}
+.card thead th{position:static;background:transparent;box-shadow:none;border-radius:0;border-bottom:1px solid var(--line-2)}
+.sub{display:block;font-size:11.5px;line-height:1.45;font-weight:400;color:var(--dim);white-space:nowrap}
+.code{font-family:var(--mono);font-size:11px;letter-spacing:.01em}
+svg.kline{display:block}
+/* 动作标签：买入红、卖出绿、保留蓝、跳过灰；事件：除权除息蓝，放弃 / 缩减 / 顺延琥珀色提醒 */
+.act{font-weight:600}
+.a1{color:var(--up)} .a2{color:var(--blue)} .a3,.a4,.a5{color:var(--down)} .a6,.a7{color:var(--dim)}
+.e0{color:var(--blue)} .e1,.e2,.e3{color:var(--acc)} .e9{color:var(--dim)}
+/* ---------- 控件 */
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin:20px 0 8px}
+.bar h2{margin:0}
+.stepper{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:13px;color:var(--mut);white-space:nowrap}
+.stepper b{color:var(--ink)}
+.pinfo{margin:0 0 10px;font-size:13px;color:var(--mut)}
+.pinfo b{color:var(--ink);font-weight:600}
+.btn,.chip{font:500 13px/1.6 var(--font);color:var(--ink);background:var(--panel-2);border:1px solid var(--line-2);padding:3px 12px;cursor:pointer;
+  transition:border-color .15s,color .15s,background .15s}
+.btn{border-radius:8px} .chip{border-radius:999px}
+.btn:hover:not(:disabled),.chip:hover{border-color:var(--acc);color:var(--acc)}
+.btn:disabled{color:var(--dim);opacity:.55;cursor:default}
+.chip.on,.chip.on:hover{background:var(--acc);border-color:var(--acc);color:#1a1206}
+.search{font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:4px 10px;min-width:240px}
+.search::placeholder{color:var(--dim)}
+:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:6px 0 10px;font-size:13px;color:var(--mut)}
+.pager{display:flex;align-items:center;gap:10px;margin-left:auto}
+.tabs{display:flex;gap:2px;margin:0 0 12px;border-bottom:1px solid var(--line-2)}
+.tab{font:600 14px/1.4 var(--font);color:var(--mut);background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:8px 14px;cursor:pointer;transition:color .15s}
+.tab:hover{color:var(--ink)}
+.tab.on{color:var(--ink);border-bottom-color:var(--acc)}
+/* ---------- 指标条、要点、提醒 */
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;margin-bottom:14px;background:var(--line);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+.tile{min-width:0;padding:12px 16px;background:var(--panel)}
+.tile .v{font-size:22px;line-height:1.2;font-weight:600;white-space:nowrap}
+.tile .k{margin-top:2px;font-size:12.5px;color:var(--mut)}
+.tile .d{font-size:12px;color:var(--dim)}
+.pts{margin:0;padding:0;list-style:none;display:grid;gap:9px}
+.pts li{position:relative;padding-left:16px;font-size:13.5px;line-height:1.75}
+.pts li::before{content:"";position:absolute;left:2px;top:.72em;width:6px;height:6px;border-radius:1.5px;background:var(--acc)}
+.pts b{color:var(--acc)}
+.callout{margin-bottom:14px;padding:12px 16px;font-size:13.5px;line-height:1.75;background:rgba(255,181,69,.07);border:1px solid rgba(255,181,69,.3);
+  border-left:3px solid var(--acc);border-radius:var(--r)}
+.callout b{color:var(--acc)}
+#tip{position:fixed;z-index:60;display:none;pointer-events:none;max-width:300px;padding:7px 11px;font-size:12px;line-height:1.7;
+  background:#171f2b;border:1px solid var(--line-2);border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.hide{display:none}
+#picks-anchor{scroll-margin-top:calc(var(--top) + 8px)}
+/* ---------- 进场动效：页面切换时内容依次浮起，侧栏标签依次亮起 */
+.view.on > *{animation:rise .42s cubic-bezier(.2,.75,.25,1) both;animation-delay:calc(var(--i,0) * 45ms)}
+.view.on > :nth-child(2){--i:1} .view.on > :nth-child(3){--i:2} .view.on > :nth-child(4){--i:3} .view.on > :nth-child(5){--i:4}
+.view.on > :nth-child(6){--i:5} .view.on > :nth-child(7){--i:6} .view.on > :nth-child(8){--i:7} .view.on > :nth-child(9){--i:8}
+.nav .nav-i{animation:rise .4s cubic-bezier(.2,.75,.25,1) both}
+.nav .nav-i:nth-child(2){animation-delay:40ms} .nav .nav-i:nth-child(3){animation-delay:80ms}
+.nav .nav-i:nth-child(4){animation-delay:120ms} .nav .nav-i:nth-child(5){animation-delay:160ms}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,181,69,.5)}100%{box-shadow:0 0 0 9px rgba(255,181,69,0)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* ---------- 窄屏 */
+@media (max-width:1180px){
+  .kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .c3{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #ref-block{grid-column:1 / -1}
+  .tick{padding:0 12px}
+  .tbl{overflow-x:auto}                 /* 这个宽度以下，放不下的表在自己的框里横向滚动 */
+  .tbl thead th{position:static}        /* 框一旦成为滚动容器，吸附的表头就被 top 顶下来、压在第一行上，所以这里不吸附 */
+}
+@media (max-width:960px){
+  :root{--top:0px}
+  .shell{grid-template-columns:minmax(0,1fr)}
+  .side{z-index:40;height:auto;flex-direction:row;align-items:center;gap:4px;padding:8px 10px;border-right:0;border-bottom:1px solid var(--line);background:var(--side)}
+  .brand{padding:0 8px 0 2px} .brand .s{display:none} .brand .mark{width:26px;height:26px} .brand .t{font-size:13px}
+  .acct,.side-f{display:none}
+  .nav{flex-direction:row;flex:1;min-width:0;padding:0;overflow-x:auto;scrollbar-width:none}
+  .nav::-webkit-scrollbar{display:none}
+  .nav-i{width:auto;white-space:nowrap;padding:7px 10px} .nav-i.on::before{display:none} .nav-i .badge{display:none}
+  .top{display:none}
+  .main{padding:0 14px 40px}
+  .tiles,.obs,.c3,.c2{grid-template-columns:minmax(0,1fr)}
+  #ref-block{grid-column:auto}
+}
+@media (max-width:640px){
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .readout{white-space:normal}            /* 手机上读数一行放不下：换行，而不是把整页撑出横向滚动 */
+}
+/* ---------- 打印：去掉侧栏与控件，五个页面依次全部打印（像一份报告），换成浅色变量 */
+@media print{
+  :root{--bg:#fff;--panel:#fff;--panel-2:#f1f3f6;--side:#fff;--line:#d5dbe3;--line-2:#b9c2ce;--ink:#111827;--mut:#4b5563;--dim:#6b7280;
+        --up:#c81e2b;--down:#0f8a5f;--acc:#9a5b00;--blue:#1d4ed8}
+  .side,.top,.noprint,#tip{display:none!important}
+  .shell{display:block} .main{padding:0;background:#fff}
+  .view{display:block!important;padding-top:0}
+  .view + .view{break-before:page}                       /* 每个页面从新的一张纸开始，并带上页面名 */
+  .view::before{content:attr(data-title);display:block;margin:0 0 12px;padding-bottom:6px;font-size:18px;font-weight:700;border-bottom:2px solid var(--ink)}
+  .view.on > *{animation:none}
+  .tbl{overflow:visible} thead th{position:static}
+  #ref-block{grid-column:auto}
+}
+
+</style>
+</head>
+<body>
+<div class="shell">
+
+<aside class="side">
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect x="1" y="1" width="30" height="30" rx="7" fill="#141b25" stroke="#2c3847"/><path d="M8 13v4M8 20v3M16 7v5M16 22v2M24 6v3M24 18v5" stroke="#9aa8bb" stroke-width="1.6" stroke-linecap="round"/><rect class="mk-d" x="6" y="17" width="4" height="3"/><rect class="mk-u" x="14" y="12" width="4" height="10"/><rect class="mk-u" x="22" y="9" width="4" height="9"/></svg>
+    <div><div class="t">模拟交易监控</div><div class="s">PAPER TRADING CONSOLE</div></div>
+  </div>
+  <div class="acct">
+    <div class="row"><span>账户</span><b id="s-name"></b></div>
+    <div class="row"><span>模型</span><b id="s-model"></b></div>
+    <div class="row"><span>模式</span><b id="s-mode"></b></div>
+    <div class="navv"><div class="nv"><small>净值</small><b id="s-nav"></b><i id="s-navd"></i></div><span id="spark"></span></div>
+  </div>
+  <div class="side-f">
+    <div class="srow"><i class="dot" id="s-dot"></i><span id="s-asof"></span></div>
+    <div class="srow s"><span id="s-pending"></span></div>
+    <div class="srow s">生成于 <span id="s-built"></span></div>
+  </div>
+</aside>
+
+<main class="main">
+  <header class="top">
+    <h1 id="v-title">概览</h1>
+    <div class="ticks" id="ticks"></div>
+  </header>
+
+  <section class="view on" id="view-overview" data-title="概览">
+    <div class="kpis" id="kpis"></div>
+    <p class="lead" id="opinion"></p>
+    <div class="card">
+      <div class="t">净值走势<span>首个信号日 = 1；灰色竖线为月份切换，浅色竖带是当前选中的期次。悬停读数</span><span class="readout" id="nav-readout"></span></div>
+      <div id="nav-chart"></div>
+    </div>
+    <div class="cols c3">
+      <div class="card">
+        <div class="t">月度收益</div>
+        <div class="tbl"><table id="months"></table></div>
+        <p class="note">每月最后一个交易日收盘对上月末收盘计算，已扣费用；超额 = 组合 − 基准。红色为正，绿色为负。</p>
+      </div>
+      <div class="card">
+        <div class="t">风险与效率</div>
+        <div class="tbl"><table id="facts"></table></div>
+        <p class="note">波动率与夏普按日收益年化（252 个交易日），夏普不计无风险利率；胜率指收益高于基准的占比。</p>
+      </div>
+      <div class="card" id="ref-block">
+        <div class="t">同期参照<span>小字是各自的口径</span></div>
+        <div class="tbl"><table id="reference"></table></div>
+        <p class="note" id="ref-note"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="t">观察</div>
+      <div class="obs" id="points"></div>
+    </div>
+    <p class="note">数据来源：Tushare 日线，tabby 模拟盘引擎回放（账户 <span id="src-name"></span>）。基准：<span id="src-bench"></span>。净值为每日收盘的账户权益 ÷ 初始资金。</p>
+  </section>
+
+
+
+
+</main>
+
+</div>
+<div id="tip"></div>
+
+<script type="application/json" id="data">{"meta":{"name":"live","mode":"live","model":["cnn2d_dir"],"model_cn":"2D-CNN 方向版","n_names":20,"hold":5,"keep_rank":100,"top":100,"capital":1000000.0,"start":"20260105","end":"20261204","first_signal":"20260105","costs":{"commission":0.00025,"commission_min":5.0,"stamp_duty":0.0005,"transfer_fee":1e-05,"lot":100,"dividend_tax":0.2},"built":"2026-12-05 23:13","awaiting":false,"bench":"等权持有信号日可评分的全部股票，与组合同一调仓日按次日开盘价调仓，不计费用","universe":"main-board codes listed on or before 2011-01-01; ST names and names without a score are not bought","n_held":19,"n_pending":0},"daily":{"date":["20260105","20260106","20260107","20260108","20260109","20260112","20260113","20260114","20260115","20260116","20260119","20260120","20260121","20260122","20260123","20260126","20260127","20260128","20260129","20260130","20260202","20260203","20260204","20260205","20260206","20260209","20260210","20260211","20260212","20260213","20260224","20260225","20260226","20260227","20260302","20260303","20260304","20260305","20260306","20260309","20260310","20260311","20260312","20260313","20260316","20260317","20260318","20260319","20260320","20260323","20260324","20260325","20260326","20260327","20260330","20260331","20260401","20260402","20260403","20260407","20260408","20260409","20260410","20260413","20260414","20260415","20260416","20260417","20260420","20260421","20260422","20260423","20260424","20260427","20260428","20260429","20260430","20260506","20260507","20260508","20260511","20260512","20260513","20260514","20260515","20260518","20260519","20260520","20260521","20260522","20260525","20260526","20260527","20260528","20260529","20260601","20260602","20260603","20260604","20260605","20260608","20260609","20260610","20260611","20260612","20260615","20260616","20260617","20260618","20260622","20260623","20260624","20260625","20260626","20260629","20260630","20260701","20260702","20260703","20260706","20260707","20260708","20260709","20260710","20260713","20260714","20260715","20260716","20260717","20260720","20260721","20260722","20260723","20260724","20260727","20260728","20260729","20260730","20260731","20260803","20260804","20260805","20260806","20260807","20260810","20260811","20260812","20260813","20260814","20260817","20260818","20260819","20260820","20260821","20260824","20260825","20260826","20260827","20260828","20260831","20260901","20260902","20260903","20260904","20260907","20260908","20260909","20260910","20260911","20260914","20260915","20260916","20260917","20260918","20260921","20260922","20260923","20260924","20260928","20260929","20260930","20261008","20261009","20261012","20261013","20261014","20261015","20261016","20261019","20261020","20261021","20261022","20261023","20261026","20261027","20261028","20261029","20261030","20261102","20261103","20261104","20261105","20261106","20261109","20261110","20261111","20261112","20261113","20261116","20261117","20261118","20261119","20261120","20261123","20261124","20261125","20261126","20261127","20261130","20261201","20261202","20261203","20261204"],"nav":[1.0,1.0173,1.0236,1.027,1.0393,1.0606,1.0633,1.0676,1.0618,1.0553,1.0723,1.0676,1.069,1.0702,1.0838,1.0921,1.0865,1.0873,1.0864,1.0751,1.0418,1.0547,1.0691,1.0579,1.0626,1.076,1.0725,1.0757,1.074,1.0615,1.0879,1.0993,1.1009,1.1233,1.1271,1.0981,1.1062,1.1157,1.1223,1.1191,1.129,1.1282,1.1172,1.0995,1.0876,1.0618,1.0645,1.0339,1.01,0.9593,0.9894,1.0114,0.9966,1.0085,1.0189,1.015,1.0183,1.0087,0.9881,1.0012,1.0196,1.0077,1.0152,1.0183,1.0282,1.0229,1.0458,1.0464,1.0594,1.0549,1.0622,1.0486,1.044,1.0493,1.0398,1.0564,1.048,1.0592,1.0768,1.0987,1.1031,1.0922,1.1113,1.0723,1.0698,1.0751,1.0867,1.0776,1.0491,1.068,1.0719,1.0594,1.0399,1.043,1.0406,1.0631,1.0491,1.0447,1.0488,1.0438,1.0166,1.0314,1.0239,1.0056,1.0166,1.0334,1.0295,1.011,1.0057,1.0151,1.0043,1.0048,0.9948,0.9671,0.9658,0.9962,1.0237,1.0293,1.0378,1.0419,1.0142,1.0037,0.9962,1.0089,0.985,1.005,1.0112,1.0141,1.0023,1.0124,1.0197,0.9984,1.0171,0.9898,1.0181,1.0198,1.0244,1.0017,1.0271,1.0254,1.0618,1.1034,1.131,1.1674,1.1777,1.1659,1.182,1.1676,1.1748,1.2086,1.2035,1.1768,1.1881,1.1872,1.1678,1.1912,1.1919,1.2171,1.2271,1.2329,1.2326,1.2219,1.2223,1.2175,1.2172,1.2342,1.2465,1.2339,1.2098,1.2056,1.1775,1.1805,1.1873,1.1972,1.2322,1.2181,1.2035,1.1891,1.1763,1.1763,1.1848,1.1895,1.2105,1.1786,1.1986,1.1856,1.155,1.1586,1.1629,1.1647,1.1633,1.1493,1.1544,1.1651,1.1555,1.1505,1.1171,1.08,1.1057,1.0967,1.1389,1.1641,1.1364,1.1532,1.1633,1.1845,1.1734,1.1549,1.148,1.1411,1.1386,1.114,1.0644,1.0803,1.0724,1.0335,1.0307,1.095,1.13,1.1217,1.1382,1.1427,1.1134],"bench":[1.0,1.0154,1.0152,1.0237,1.0364,1.0541,1.0434,1.0452,1.0412,1.0345,1.0504,1.0517,1.0539,1.0654,1.0788,1.0725,1.065,1.0683,1.0679,1.0578,1.0294,1.0493,1.0627,1.0532,1.0535,1.0698,1.0699,1.0702,1.0667,1.0553,1.0756,1.0894,1.0893,1.1005,1.0902,1.0617,1.0553,1.0661,1.0827,1.076,1.0851,1.0882,1.0858,1.0775,1.0746,1.0612,1.0635,1.0386,1.0168,0.9686,1.0005,1.0221,1.0102,1.0238,1.0265,1.0136,1.0234,1.0095,0.9847,0.9994,1.0297,1.018,1.0246,1.0267,1.0327,1.0266,1.0383,1.0352,1.0436,1.0414,1.0446,1.0381,1.0324,1.0346,1.0286,1.0427,1.0417,1.0561,1.061,1.0692,1.0758,1.0652,1.0728,1.0514,1.0392,1.0366,1.044,1.031,1.0053,1.0173,1.0196,1.0119,0.9944,0.998,0.9895,1.0034,0.9935,0.9898,0.9777,0.9783,0.9525,0.958,0.9484,0.9389,0.953,0.9662,0.9658,0.9564,0.9467,0.9586,0.954,0.9393,0.93,0.905,0.9069,0.9092,0.9292,0.9257,0.9341,0.9303,0.906,0.8961,0.8964,0.9083,0.8819,0.8967,0.9047,0.9027,0.8756,0.8742,0.8765,0.875,0.8937,0.8679,0.8897,0.8887,0.9036,0.8979,0.9108,0.9241,0.9289,0.937,0.9385,0.9401,0.9557,0.9494,0.9598,0.9492,0.9454,0.9576,0.956,0.9285,0.9377,0.9356,0.9304,0.9441,0.9513,0.9591,0.9671,0.9664,0.9759,0.9649,0.9615,0.963,0.967,0.9808,0.9811,0.9708,0.9516,0.9519,0.9356,0.9432,0.9428,0.9518,0.9699,0.968,0.9573,0.9475,0.9329,0.9383,0.9432,0.9403,0.9503,0.9351,0.9398,0.929,0.904,0.911,0.909,0.9087,0.9083,0.8863,0.8966,0.8948,0.8771,0.8833,0.8682,0.8502,0.8681,0.8706,0.8828,0.8979,0.8864,0.8858,0.8942,0.8992,0.8895,0.8745,0.8656,0.8564,0.851,0.8336,0.8024,0.8145,0.8084,0.7907,0.792,0.8279,0.8465,0.8413,0.8469,0.8528,0.8264],"period":[0,1,1,1,1,1,2,2,2,2,2,3,3,3,3,3,4,4,4,4,4,5,5,5,5,5,6,6,6,6,6,7,7,7,7,7,8,8,8,8,8,9,9,9,9,9,10,10,10,10,10,11,11,11,11,11,12,12,12,12,12,13,13,13,13,13,14,14,14,14,14,15,15,15,15,15,16,16,16,16,16,17,17,17,17,17,18,18,18,18,18,19,19,19,19,19,20,20,20,20,20,21,21,21,21,21,22,22,22,22,22,23,23,23,23,23,24,24,24,24,24,25,25,25,25,25,26,26,26,26,26,27,27,27,27,27,28,28,28,28,28,29,29,29,29,29,30,30,30,30,30,31,31,31,31,31,32,32,32,32,32,33,33,33,33,33,34,34,34,34,34,35,35,35,35,35,36,36,36,36,36,37,37,37,37,37,38,38,38,38,38,39,39,39,39,39,40,40,40,40,40,41,41,41,41,41,42,42,42,42,42,43,43,43,43,43,44,44,44,44,44,45,45],"equity":[1000000.0,1017306.34,1023594.34,1027029.34,1039287.34,1060618.34,1063294.53,1067634.53,1061802.53,1055273.53,1072326.53,1067631.34,1069021.34,1070156.34,1083777.34,1092067.34,1086520.71,1087347.71,1086440.71,1075130.71,1041788.71,1054707.58,1069089.65,1057906.65,1062583.65,1075991.65,1072492.06,1075678.06,1073965.06,1061523.06,1087948.06,1099268.16,1100912.16,1123261.16,1127112.16,1098142.16,1106197.52,1115656.52,1122273.52,1119054.52,1129042.52,1128194.03,1117197.03,1099460.03,1087577.03,1061768.03,1064518.16,1033888.16,1009982.16,959318.16,989421.16,1011354.72,996577.72,1008501.72,1018868.72,1014991.72,1018315.33,1008689.75,988053.75,1001211.75,1019552.75,1007700.35,1015229.35,1018327.35,1028177.35,1022882.35,1045824.67,1046438.67,1059432.67,1054925.67,1062197.67,1048563.31,1043956.31,1049319.31,1039762.31,1056420.31,1047991.83,1059245.83,1076794.57,1098676.68,1103054.32,1092188.47,1111289.47,1072253.47,1069768.47,1075061.47,1086727.69,1077593.69,1049146.69,1068007.69,1071860.69,1059442.28,1039909.28,1042966.28,1040587.28,1063137.28,1049135.9,1044661.9,1048842.9,1043801.9,1016564.9,1031432.34,1023876.62,1005577.62,1016638.78,1033356.78,1029522.08,1010998.08,1005669.88,1015116.88,1004348.88,1004807.32,994819.32,967097.32,965803.32,996195.32,1023721.36,1029342.36,1037825.36,1041897.36,1014196.36,1003650.27,996191.27,1008923.27,984961.27,1005012.27,1011168.09,1014125.41,1002274.41,1012393.41,1019747.41,998393.91,1017145.91,989786.91,1018060.91,1019781.91,1024368.67,1001720.67,1027089.67,1025350.67,1061804.67,1103377.04,1130958.04,1167447.04,1177739.04,1165928.04,1182001.03,1167565.03,1174829.03,1208576.03,1203510.03,1176785.36,1188110.36,1187151.62,1167768.62,1191234.62,1191945.71,1217051.71,1227132.71,1232859.71,1232647.71,1221917.9,1222335.9,1217537.9,1217244.3,1234165.3,1246471.34,1233905.34,1209764.34,1205559.34,1177511.34,1180485.07,1187255.07,1197223.07,1232236.07,1218093.07,1203451.97,1189089.57,1176303.57,1176252.57,1184828.57,1189499.96,1210480.96,1178647.96,1198562.96,1185566.96,1154986.27,1158566.27,1162929.27,1164698.27,1163317.27,1149335.88,1154352.88,1165105.88,1155545.88,1150487.88,1117062.22,1079992.22,1105737.22,1096748.22,1138897.22,1164078.99,1136440.99,1153240.99,1163257.99,1184473.99,1173352.3,1154933.3,1147982.3,1141126.3,1138619.3,1114005.1,1064449.1,1080304.1,1072394.1,1033520.1,1030725.55,1094950.55,1129952.55,1121698.55,1138233.55,1142673.55,1113393.55],"cash":[1000000.0,24120.34,24120.34,24120.34,24120.34,24120.34,74665.53,74665.53,74665.53,74665.53,74665.53,25489.34,25489.34,25489.34,25489.34,25489.34,59925.71,59925.71,59925.71,59925.71,59925.71,753.58,45359.65,45359.65,45359.65,45667.65,27524.06,27524.06,27524.06,27524.06,27524.06,11967.16,11967.16,11967.16,11967.16,11967.16,128508.52,128508.52,128508.52,128508.52,128508.52,85367.03,85367.03,85367.03,85367.03,85367.03,36603.16,36603.16,36603.16,36603.16,36603.16,30491.72,30491.72,30491.72,30491.72,30491.72,177.33,52217.75,52217.75,52217.75,52217.75,22033.35,22033.35,22033.35,22033.35,22033.35,26351.67,26351.67,26351.67,26351.67,26351.67,80556.31,80556.31,80556.31,80556.31,80556.31,57.83,57.83,49042.57,88342.68,88463.32,22335.47,22335.47,22335.47,22335.47,22335.47,34134.69,34134.69,34134.69,34134.69,34134.69,20865.28,20865.28,20865.28,20865.28,20865.28,25338.9,25338.9,25338.9,25434.9,25434.9,42237.34,42406.62,42934.62,43027.78,43027.78,23770.08,23770.08,24384.88,24384.88,24384.88,37005.32,37005.32,37005.32,37005.32,37005.32,31545.36,31545.36,31545.36,31545.36,31545.36,38309.27,38309.27,38701.27,40409.27,40409.27,17470.09,21072.41,21072.41,21072.41,21072.41,17530.91,17530.91,17530.91,17530.91,19402.91,34032.67,34032.67,34032.67,34032.67,34032.67,35299.04,35299.04,35299.04,35299.04,35299.04,32998.03,32998.03,32998.03,32998.03,32998.03,41415.36,41415.36,41510.62,41510.62,41510.62,159395.71,159395.71,159395.71,159395.71,159395.71,5614.9,5614.9,5614.9,5653.3,5653.3,19787.34,20571.34,20571.34,20571.34,20571.34,15721.07,15721.07,15721.07,15721.07,15721.07,68722.97,69596.57,69596.57,69596.57,69596.57,20737.96,20737.96,20737.96,20737.96,20737.96,37337.27,37337.27,37337.27,37337.27,37337.27,78690.88,78690.88,78690.88,78690.88,78690.88,28380.22,28380.22,28380.22,28380.22,28380.22,49073.99,49073.99,49073.99,49073.99,49073.99,26858.3,26858.3,26858.3,26858.3,26858.3,27259.1,27259.1,27259.1,27259.1,27259.1,20304.55,20304.55,20304.55,20304.55,20304.55,68851.55,68851.55],"n_pos":[0,20,20,20,20,20,19,19,19,19,19,20,20,20,20,20,19,19,19,19,19,21,20,20,20,20,20,20,20,20,20,20,20,20,20,20,18,18,18,18,18,19,19,19,19,19,20,20,20,20,20,20,20,20,20,20,21,20,20,20,20,20,20,20,20,20,20,20,20,20,20,19,19,19,19,19,21,21,20,19,19,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,18,18,18,18,18,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,19,19,19,19,19,20,20,20,20,20,20,20,20,20,20,19,19,19,19,19,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,20,19,19]},"summary":{"capital":1000000.0,"cash":68851.55103999967,"market_value":1044542.0,"equity":1113393.551,"n_days":223,"n_periods":45,"ret":0.11339999999999995,"bench_ret":-0.17359999999999998,"excess":0.2869999999999999,"ratio":0.34728944820909957,"annual":0.12495258189961422,"bench_annual":-0.18860445205342258,"vol":0.2609962190311109,"sharpe":0.5971506201608086,"bench_vol":0.21693234667486772,"bench_sharpe":-0.8889833452651507,"mdd":-0.17312474929803445,"mdd_at":"20261126","mdd_peak":"20260909","recovered":null,"dd_last":-0.10677898114721218,"last_peak":"20260909","bench_mdd":-0.2815084052703317,"bench_mdd_at":"20261125","bench_dd_last":-0.24906860517946383,"best_day":0.06231,"worst_day":-0.050163,"bench_best_day":0.045417,"bench_worst_day":-0.047419,"day_win":0.5315315315315315,"period_win":0.6666666666666666,"month_win":0.8333333333333334,"n_fills":1473,"n_buy":746,"n_sell":727,"amount":78481146.0,"fees":39799.5766,"turnover":0.7958751555555555,"n_rounds":746,"n_closed":727,"n_open":19,"n_win":374,"n_loss":353,"win":0.5144429160935351,"pf":1.1295776186701132,"avg_ret":0.0044368429552044605,"median":0.0024701532794182877,"avg_win":0.05735128876468403,"avg_loss":-0.05162548773245946,"avg_days":5.972489683631362,"best":0.4179074730892549,"worst":-0.32249089285228744,"days_win":5.815508021390374,"days_loss":6.138810198300283,"pnl_closed":128228.91989999986,"pnl_open":-14835.366520000003,"div_total":12519.13,"ev_drop":12,"ev_wait":7,"ev_cut":3,"ev_div":20,"fwd_top":0.007293068181818182,"fwd_all":-0.003398613636363637,"hit_top":0.5170454545454546,"hit_all":0.45466506818181823,"fwd_ahead":34,"n_eff":44},"cards":[{"v":"+11.3%","k":"组合收益（费后）","d":"年化 +12.5%","down":false},{"v":"-17.4%","k":"基准收益（等权池）","d":"年化 -18.9%","down":true},{"v":"+28.7%","k":"超额收益（算术）","d":"相对净值 +34.7%","down":false},{"v":"-17.3%","k":"最大回撤","down":true,"d":"11-26 见底，尚未修复"},{"v":"0.60","k":"夏普比率（日收益）","d":"年化波动率 26.1%"},{"v":"45","small":"次","k":"调仓次数","d":"223 个交易日"},{"v":"1,473","small":"笔","k":"成交笔数","d":"买 746 笔 / 卖 727 笔"},{"v":"80%","k":"单边换手（调仓均值）","d":"成交额 7,848 万元"},{"v":"39,800","small":"元","k":"交易费用合计","d":"占初始资金 4.0%"},{"v":"727","small":"笔","k":"已平仓","d":"平均持有 6.0 日，未平仓 19 笔"},{"v":"51.4%","k":"胜率（已平仓）","d":"盈利 374 / 亏损 353 笔"},{"v":"1.13","k":"盈亏比（盈利÷亏损）","d":"平均单笔 +0.4%","down":false}],"opinion":"2026年1月5日至2026年12月4日，2D-CNN 方向版按“20 只、每 5 个交易日调仓、次日开盘成交”运行，组合收益 \u003cb>+11.3%\u003c/b>（年化 +12.5%），同期等权股票池基准 \u003cb>-17.4%\u003c/b>，跑赢基准 \u003cb>28.7\u003c/b> 个百分点；同期上证指数 -10.1%、中证全指 -18.1%。最大回撤 \u003cb>-17.3%\u003c/b>（11-26 见底），期末净值较 9-09 的高点仍低 \u003cb>10.7%\u003c/b>，尚未修复。已平仓 727 笔，胜率 \u003cb>51.4%\u003c/b>，盈亏比 \u003cb>1.13\u003c/b>。","points":["\u003cb>选股效果｜多数期跑赢全池：\u003c/b>信号后 5 日，前 20 名平均 +0.7%，全池 -0.3%；上涨占比 52% 对 45%；44 期里有 34 期前 20 名均值高于全池。","\u003cb>换手与成本｜换手偏高：\u003c/b>每次调仓单边换手均值 80%，成交 1473 笔、7,848 万元，费用 39,800 元，约占初始资金的 4.0%。","\u003cb>可交易性｜有买单落空：\u003c/b>买单因开盘涨停、停牌或资金不足放弃 12 次，买入时股数被削减 3 次；卖单因跌停或停牌顺延 7 次；持仓期间除权除息 20 次。","\u003cb>口径提示｜样本外与规则：\u003c/b>模型权重只用 2020 年及以前的数据训练，本区间对模型是样本外；但持仓只数、调仓间隔和保留缓冲（前 100 名不卖）是按 2021–2025 年收盘价口径的研究定的，在次日开盘口径下没有验证过。"],"months":[{"ym":"202601","port":0.0751,"bench":0.0578,"excess":0.0173},{"ym":"202602","port":0.044833,"bench":0.040367,"excess":0.004466},{"ym":"202603","port":-0.096412,"bench":-0.078964,"excess":-0.017448},{"ym":"202604","port":0.032512,"bench":0.027723,"excess":0.004789},{"ym":"202605","port":-0.007061,"bench":-0.05011,"excess":0.043049},{"ym":"202606","port":-0.042668,"bench":-0.081152,"excess":0.038484},{"ym":"202607","port":0.031018,"bench":0.00176,"excess":0.029258},{"ym":"202608","port":0.20037,"bench":0.061045,"excess":0.139325},{"ym":"202609","port":-0.039014,"bench":-0.024007,"excess":-0.015007},{"ym":"202610","port":-0.088454,"bench":-0.098601,"excess":0.010147},{"ym":"202611","port":0.046296,"bench":-0.004352,"excess":0.050648},{"ym":"202612","port":-0.01469,"bench":-0.023745,"excess":0.009055}],"periods":[{"i":1,"signal":"20260105","exec":"20260106","i0":1,"i1":5,"ai":80,"ae":81,"port":0.0606,"bench":0.0541,"excess":0.0065,"n_sell":0,"n_buy":20,"amount":975626.0,"fees":253.66,"turnover":0.487813,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1625,"skipped":{"ST inside the window":79,"no bar on the scoring date (suspended or delisted)":23},"fwd_top":0.065355,"fwd_all":0.053966,"hit_top":0.95,"hit_all":0.866082},{"i":2,"signal":"20260112","exec":"20260113","i0":6,"i1":10,"ai":85,"ae":86,"port":0.011031,"bench":-0.00351,"excess":0.014542,"n_sell":18,"n_buy":17,"amount":1823404.0,"fees":942.81,"turnover":0.859595,"n_drop":1,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1625,"skipped":{"ST inside the window":77,"no bar on the scoring date (suspended or delisted)":25},"fwd_top":-0.001382,"fwd_all":-0.005025,"hit_top":0.6,"hit_all":0.411111},{"i":3,"signal":"20260119","exec":"20260120","i0":11,"i1":15,"ai":90,"ae":91,"port":0.018465,"bench":0.02104,"excess":-0.002575,"n_sell":17,"n_buy":18,"amount":1831872.0,"fees":922.19,"turnover":0.854158,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1624,"skipped":{"ST inside the window":79,"no bar on the scoring date (suspended or delisted)":24},"fwd_top":0.021612,"fwd_all":0.020968,"hit_top":0.7,"hit_all":0.646784},{"i":4,"signal":"20260126","exec":"20260127","i0":16,"i1":20,"ai":95,"ae":96,"port":-0.046058,"bench":-0.040186,"excess":-0.005872,"n_sell":17,"n_buy":16,"amount":1746650.0,"fees":899.63,"turnover":0.799699,"n_drop":1,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1628,"skipped":{"ST inside the window":79,"no bar on the scoring date (suspended or delisted)":20},"fwd_top":-0.018456,"fwd_all":-0.040193,"hit_top":0.2,"hit_all":0.143275},{"i":5,"signal":"20260202","exec":"20260203","i0":21,"i1":25,"ai":100,"ae":101,"port":0.032828,"bench":0.039246,"excess":-0.006418,"n_sell":14,"n_buy":16,"amount":1524667.0,"fees":763.14,"turnover":0.731754,"n_drop":0,"n_cut":1,"n_wait":1,"n_div":1,"n_scored":1628,"skipped":{"ST inside the window":78,"no bar on the scoring date (suspended or delisted)":21},"fwd_top":0.049352,"fwd_all":0.038168,"hit_top":1.0,"hit_all":0.881287},{"i":6,"signal":"20260209","exec":"20260210","i0":26,"i1":30,"ai":105,"ae":106,"port":0.011059,"bench":0.005422,"excess":0.005638,"n_sell":17,"n_buy":17,"amount":1768438.0,"fees":897.59,"turnover":0.821771,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1628,"skipped":{"ST inside the window":77,"no bar on the scoring date (suspended or delisted)":22},"fwd_top":0.013197,"fwd_all":0.005352,"hit_top":0.7,"hit_all":0.48538},{"i":7,"signal":"20260224","exec":"20260225","i0":31,"i1":35,"ai":110,"ae":111,"port":0.009376,"bench":-0.012923,"excess":0.022299,"n_sell":16,"n_buy":16,"amount":1705045.0,"fees":865.9,"turnover":0.783606,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1628,"skipped":{"ST inside the window":77,"no bar on the scoring date (suspended or delisted)":22},"fwd_top":0.013696,"fwd_all":-0.012636,"hit_top":0.55,"hit_all":0.333918},{"i":8,"signal":"20260303","exec":"20260304","i0":36,"i1":40,"ai":115,"ae":116,"port":0.02814,"bench":0.02204,"excess":0.006099,"n_sell":19,"n_buy":17,"amount":1912254.0,"fees":1004.64,"turnover":0.870677,"n_drop":2,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1626,"skipped":{"ST inside the window":76,"no bar on the scoring date (suspended or delisted)":25},"fwd_top":0.035977,"fwd_all":0.021924,"hit_top":0.65,"hit_all":0.678947},{"i":9,"signal":"20260310","exec":"20260311","i0":41,"i1":45,"ai":120,"ae":121,"port":-0.059522,"bench":-0.022026,"excess":-0.037496,"n_sell":14,"n_buy":15,"amount":1611900.0,"fees":811.49,"turnover":0.713835,"n_drop":1,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1628,"skipped":{"ST inside the window":76,"no bar on the scoring date (suspended or delisted)":23},"fwd_top":-0.055316,"fwd_all":-0.020878,"hit_top":0.05,"hit_all":0.294152},{"i":10,"signal":"20260317","exec":"20260318","i0":46,"i1":50,"ai":125,"ae":126,"port":-0.068186,"bench":-0.057199,"excess":-0.010987,"n_sell":11,"n_buy":12,"amount":1195914.0,"fees":597.87,"turnover":0.563171,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1629,"skipped":{"ST inside the window":76,"no bar on the scoring date (suspended or delisted)":22},"fwd_top":-0.05703,"fwd_all":-0.0557,"hit_top":0.15,"hit_all":0.114035},{"i":11,"signal":"20260324","exec":"20260325","i0":51,"i1":55,"ai":130,"ae":131,"port":0.025874,"bench":0.013093,"excess":0.012781,"n_sell":14,"n_buy":14,"amount":1346662.0,"fees":685.44,"turnover":0.68053,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1629,"skipped":{"ST inside the window":76,"no bar on the scoring date (suspended or delisted)":22},"fwd_top":0.026603,"fwd_all":0.013234,"hit_top":0.8,"hit_all":0.625146},{"i":12,"signal":"20260331","exec":"20260401","i0":56,"i1":60,"ai":135,"ae":136,"port":0.004532,"bench":0.015884,"excess":-0.011352,"n_sell":18,"n_buy":19,"amount":1823012.0,"fees":922.39,"turnover":0.898043,"n_drop":0,"n_cut":1,"n_wait":1,"n_div":0,"n_scored":1624,"skipped":{"ST inside the window":77,"no bar on the scoring date (suspended or delisted)":26},"fwd_top":0.001663,"fwd_all":0.014231,"hit_top":0.45,"hit_all":0.655556},{"i":13,"signal":"20260408","exec":"20260409","i0":61,"i1":65,"ai":140,"ae":141,"port":0.003237,"bench":-0.003011,"excess":0.006247,"n_sell":17,"n_buy":17,"amount":1668109.0,"fees":843.4,"turnover":0.818059,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1626,"skipped":{"ST inside the window":77,"no bar on the scoring date (suspended or delisted)":24},"fwd_top":0.001966,"fwd_all":-0.002024,"hit_top":0.45,"hit_all":0.390058},{"i":14,"signal":"20260415","exec":"20260416","i0":66,"i1":70,"ai":145,"ae":146,"port":0.03842,"bench":0.017534,"excess":0.020887,"n_sell":19,"n_buy":19,"amount":1900699.0,"fees":970.68,"turnover":0.92909,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1626,"skipped":{"ST inside the window":77,"no bar on the scoring date (suspended or delisted)":24},"fwd_top":0.04018,"fwd_all":0.016793,"hit_top":0.7,"hit_all":0.549708},{"i":15,"signal":"20260422","exec":"20260423","i0":71,"i1":75,"ai":150,"ae":151,"port":-0.00546,"bench":-0.001819,"excess":-0.003641,"n_sell":16,"n_buy":15,"amount":1601175.0,"fees":830.36,"turnover":0.753709,"n_drop":1,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1625,"skipped":{"ST inside the window":77,"no bar on the scoring date (suspended or delisted)":25},"fwd_top":-0.000948,"fwd_all":-0.001793,"hit_top":0.65,"hit_all":0.454386},{"i":16,"signal":"20260429","exec":"20260430","i0":76,"i1":80,"ai":155,"ae":156,"port":0.044207,"bench":0.031745,"excess":0.012462,"n_sell":14,"n_buy":16,"amount":1522386.0,"fees":756.48,"turnover":0.72054,"n_drop":1,"n_cut":1,"n_wait":5,"n_div":1,"n_scored":1592,"skipped":{"no bar on the scoring date (suspended or delisted)":44,"ST inside the window":91},"fwd_top":0.05627,"fwd_all":0.028789,"hit_top":0.9,"hit_all":0.64152},{"i":17,"signal":"20260511","exec":"20260512","i0":81,"i1":85,"ai":160,"ae":161,"port":-0.025383,"bench":-0.036438,"excess":0.011055,"n_sell":13,"n_buy":14,"amount":1437653.0,"fees":716.85,"turnover":0.651669,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1578,"skipped":{"no bar on the scoring date (suspended or delisted)":29,"ST inside the window":120},"fwd_top":-0.029791,"fwd_all":-0.035046,"hit_top":0.25,"hit_all":0.175439},{"i":18,"signal":"20260518","exec":"20260519","i0":86,"i1":90,"ai":165,"ae":166,"port":-0.002976,"bench":-0.0164,"excess":0.013423,"n_sell":18,"n_buy":18,"amount":1897472.0,"fees":970.78,"turnover":0.882495,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1578,"skipped":{"no bar on the scoring date (suspended or delisted)":29,"ST inside the window":120},"fwd_top":-0.009153,"fwd_all":-0.015989,"hit_top":0.3,"hit_all":0.27076},{"i":19,"signal":"20260525","exec":"20260526","i0":91,"i1":95,"ai":170,"ae":171,"port":-0.00821,"bench":-0.015889,"excess":0.007679,"n_sell":20,"n_buy":20,"amount":2079089.0,"fees":1057.21,"turnover":0.96985,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1579,"skipped":{"no bar on the scoring date (suspended or delisted)":29,"ST inside the window":119},"fwd_top":-0.004921,"fwd_all":-0.01485,"hit_top":0.55,"hit_all":0.391813},{"i":20,"signal":"20260601","exec":"20260602","i0":96,"i1":100,"ai":175,"ae":176,"port":-0.04374,"bench":-0.050728,"excess":0.006988,"n_sell":19,"n_buy":19,"amount":1974540.0,"fees":1008.39,"turnover":0.928638,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1580,"skipped":{"no bar on the scoring date (suspended or delisted)":25,"ST inside the window":122},"fwd_top":-0.044189,"fwd_all":-0.051549,"hit_top":0.15,"hit_all":0.143275},{"i":21,"signal":"20260608","exec":"20260609","i0":101,"i1":105,"ai":180,"ae":181,"port":0.016526,"bench":0.014383,"excess":0.002142,"n_sell":16,"n_buy":16,"amount":1608127.0,"fees":824.55,"turnover":0.790961,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":3,"n_scored":1581,"skipped":{"no bar on the scoring date (suspended or delisted)":24,"ST inside the window":122},"fwd_top":0.019423,"fwd_all":0.011509,"hit_top":0.65,"hit_all":0.522807},{"i":22,"signal":"20260615","exec":"20260616","i0":106,"i1":110,"ai":185,"ae":186,"port":-0.028159,"bench":-0.012627,"excess":-0.015533,"n_sell":16,"n_buy":16,"amount":1598637.0,"fees":810.69,"turnover":0.773516,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1580,"skipped":{"no bar on the scoring date (suspended or delisted)":27,"ST inside the window":120},"fwd_top":-0.026079,"fwd_all":-0.013778,"hit_top":0.3,"hit_all":0.293567},{"i":23,"signal":"20260623","exec":"20260624","i0":111,"i1":115,"ai":190,"ae":191,"port":-0.008065,"bench":-0.04696,"excess":0.038895,"n_sell":16,"n_buy":16,"amount":1565116.0,"fees":801.56,"turnover":0.779169,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1585,"skipped":{"ST inside the window":114,"no bar on the scoring date (suspended or delisted)":28},"fwd_top":0.007494,"fwd_all":-0.047987,"hit_top":0.4,"hit_all":0.167836},{"i":24,"signal":"20260630","exec":"20260701","i0":116,"i1":120,"ai":195,"ae":196,"port":0.018069,"bench":-0.00352,"excess":0.021588,"n_sell":17,"n_buy":17,"amount":1649242.0,"fees":839.96,"turnover":0.82777,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1584,"skipped":{"ST inside the window":112,"no bar on the scoring date (suspended or delisted)":31},"fwd_top":0.017464,"fwd_all":-0.000562,"hit_top":0.8,"hit_all":0.544444},{"i":25,"signal":"20260707","exec":"20260708","i0":121,"i1":125,"ai":200,"ae":201,"port":-0.009071,"bench":-0.010265,"excess":0.001194,"n_sell":11,"n_buy":11,"amount":1100503.0,"fees":563.09,"turnover":0.542549,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":2,"n_scored":1585,"skipped":{"ST inside the window":109,"no bar on the scoring date (suspended or delisted)":33},"fwd_top":-0.010388,"fwd_all":-0.008434,"hit_top":0.55,"hit_all":0.498246},{"i":26,"signal":"20260714","exec":"20260715","i0":126,"i1":130,"ai":205,"ae":206,"port":0.014627,"bench":-0.022527,"excess":0.037154,"n_sell":16,"n_buy":16,"amount":1558255.0,"fees":789.06,"turnover":0.775242,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":4,"n_scored":1595,"skipped":{"no bar on the scoring date (suspended or delisted)":29,"ST inside the window":103},"fwd_top":0.023291,"fwd_all":-0.026835,"hit_top":0.55,"hit_all":0.387719},{"i":27,"signal":"20260721","exec":"20260722","i0":131,"i1":135,"ai":210,"ae":211,"port":9.8e-05,"bench":0.013919,"excess":-0.013821,"n_sell":18,"n_buy":18,"amount":1784618.0,"fees":909.5,"turnover":0.875029,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1598,"skipped":{"no bar on the scoring date (suspended or delisted)":29,"ST inside the window":100},"fwd_top":0.009268,"fwd_all":0.015317,"hit_top":0.65,"hit_all":0.654386},{"i":28,"signal":"20260728","exec":"20260729","i0":136,"i1":140,"ai":215,"ae":216,"port":0.041185,"bench":0.045235,"excess":-0.00405,"n_sell":18,"n_buy":18,"amount":1806581.0,"fees":925.24,"turnover":0.885768,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1601,"skipped":{"no bar on the scoring date (suspended or delisted)":30,"ST inside the window":96},"fwd_top":0.045178,"fwd_all":0.045405,"hit_top":0.7,"hit_all":0.878363},{"i":29,"signal":"20260804","exec":"20260805","i0":141,"i1":145,"ai":220,"ae":221,"port":0.098041,"bench":0.022069,"excess":0.075972,"n_sell":16,"n_buy":16,"amount":1645294.0,"fees":839.63,"turnover":0.774763,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1602,"skipped":{"no bar on the scoring date (suspended or delisted)":31,"ST inside the window":94},"fwd_top":0.104442,"fwd_all":0.022251,"hit_top":0.7,"hit_all":0.610526},{"i":30,"signal":"20260811","exec":"20260812","i0":146,"i1":150,"ai":225,"ae":226,"port":0.03225,"bench":0.006952,"excess":0.025298,"n_sell":19,"n_buy":19,"amount":2147672.0,"fees":1095.01,"turnover":0.921014,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1602,"skipped":{"no bar on the scoring date (suspended or delisted)":30,"ST inside the window":95},"fwd_top":0.033739,"fwd_all":0.006501,"hit_top":0.9,"hit_all":0.464327},{"i":31,"signal":"20260818","exec":"20260819","i0":151,"i1":155,"ai":230,"ae":231,"port":-0.01022,"bench":-0.012448,"excess":0.002228,"n_sell":19,"n_buy":19,"amount":2239766.0,"fees":1144.67,"turnover":0.930514,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1600,"skipped":{"no bar on the scoring date (suspended or delisted)":32,"ST inside the window":95},"fwd_top":-0.023033,"fwd_all":-0.010803,"hit_top":0.35,"hit_all":0.439766},{"i":32,"signal":"20260825","exec":"20260826","i0":156,"i1":160,"ai":235,"ae":236,"port":0.034755,"bench":0.033683,"excess":0.001072,"n_sell":17,"n_buy":15,"amount":1868990.0,"fees":982.9,"turnover":0.784476,"n_drop":2,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1603,"skipped":{"no bar on the scoring date (suspended or delisted)":33,"ST inside the window":91},"fwd_top":0.058317,"fwd_all":0.033211,"hit_top":0.65,"hit_all":0.794152},{"i":33,"signal":"20260901","exec":"20260902","i0":161,"i1":165,"ai":240,"ae":241,"port":0.001298,"bench":0.005021,"excess":-0.003723,"n_sell":16,"n_buy":18,"amount":2005908.0,"fees":984.81,"turnover":0.813658,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1605,"skipped":{"no bar on the scoring date (suspended or delisted)":30,"ST inside the window":92},"fwd_top":0.010109,"fwd_all":0.004969,"hit_top":0.5,"hit_all":0.487719},{"i":34,"signal":"20260908","exec":"20260909","i0":166,"i1":170,"ai":245,"ae":246,"port":-0.045941,"bench":-0.046085,"excess":0.000144,"n_sell":10,"n_buy":10,"amount":1229947.0,"fees":630.96,"turnover":0.498291,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1605,"skipped":{"no bar on the scoring date (suspended or delisted)":31,"ST inside the window":91},"fwd_top":-0.03658,"fwd_all":-0.045566,"hit_top":0.2,"hit_all":0.135088},{"i":35,"signal":"20260915","exec":"20260916","i0":171,"i1":175,"ai":250,"ae":251,"port":0.03448,"bench":0.03463,"excess":-0.00015,"n_sell":16,"n_buy":16,"amount":1847527.0,"fees":941.26,"turnover":0.784505,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1604,"skipped":{"no bar on the scoring date (suspended or delisted)":32,"ST inside the window":91},"fwd_top":0.041443,"fwd_all":0.033797,"hit_top":0.7,"hit_all":0.752047},{"i":36,"signal":"20260922","exec":"20260923","i0":176,"i1":180,"ai":255,"ae":256,"port":-0.027338,"bench":-0.02562,"excess":-0.001718,"n_sell":19,"n_buy":18,"amount":2220714.0,"fees":1146.1,"turnover":0.911553,"n_drop":1,"n_cut":0,"n_wait":0,"n_div":1,"n_scored":1608,"skipped":{"no bar on the scoring date (suspended or delisted)":30,"ST inside the window":89},"fwd_top":0.012721,"fwd_all":-0.024586,"hit_top":0.4,"hit_all":0.254386},{"i":37,"signal":"20260930","exec":"20261008","i0":181,"i1":185,"ai":260,"ae":261,"port":0.000675,"bench":-0.015055,"excess":0.01573,"n_sell":16,"n_buy":17,"amount":1930558.0,"fees":972.61,"turnover":0.814699,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1607,"skipped":{"no bar on the scoring date (suspended or delisted)":31,"ST inside the window":89},"fwd_top":-0.00059,"fwd_all":-0.015723,"hit_top":0.4,"hit_all":0.34386},{"i":38,"signal":"20261014","exec":"20261015","i0":186,"i1":190,"ai":265,"ae":266,"port":-0.018809,"bench":-0.022282,"excess":0.003473,"n_sell":17,"n_buy":17,"amount":1965270.0,"fees":1006.69,"turnover":0.828831,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1605,"skipped":{"no bar on the scoring date (suspended or delisted)":33,"ST inside the window":89},"fwd_top":-0.021058,"fwd_all":-0.022537,"hit_top":0.15,"hit_all":0.195906},{"i":39,"signal":"20261021","exec":"20261022","i0":191,"i1":195,"ai":270,"ae":271,"port":-0.011003,"bench":-0.027524,"excess":0.016521,"n_sell":19,"n_buy":18,"amount":2095649.0,"fees":1079.39,"turnover":0.900721,"n_drop":1,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1607,"skipped":{"no bar on the scoring date (suspended or delisted)":31,"ST inside the window":89},"fwd_top":-0.018096,"fwd_all":-0.027967,"hit_top":0.45,"hit_all":0.229825},{"i":40,"signal":"20261028","exec":"20261029","i0":196,"i1":200,"ai":275,"ae":276,"port":-0.010083,"bench":-0.000566,"excess":-0.009517,"n_sell":18,"n_buy":19,"amount":2078387.0,"fees":1047.66,"turnover":0.903263,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1608,"skipped":{"no bar on the scoring date (suspended or delisted)":30,"ST inside the window":89},"fwd_top":-0.015797,"fwd_all":-0.001192,"hit_top":0.35,"hit_all":0.482456},{"i":41,"signal":"20261104","exec":"20261105","i0":201,"i1":205,"ai":280,"ae":281,"port":0.040039,"bench":0.018577,"excess":0.021461,"n_sell":15,"n_buy":15,"amount":1654603.0,"fees":849.23,"turnover":0.726406,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1605,"skipped":{"no bar on the scoring date (suspended or delisted)":32,"ST inside the window":90},"fwd_top":0.034506,"fwd_all":0.018687,"hit_top":0.6,"hit_all":0.593567},{"i":42,"signal":"20261111","exec":"20261112","i0":206,"i1":210,"ai":285,"ae":286,"port":-0.038751,"bench":-0.053603,"excess":0.014853,"n_sell":17,"n_buy":17,"amount":1952935.0,"fees":990.69,"turnover":0.824389,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1605,"skipped":{"no bar on the scoring date (suspended or delisted)":32,"ST inside the window":90},"fwd_top":-0.044204,"fwd_all":-0.055252,"hit_top":0.1,"hit_all":0.159064},{"i":43,"signal":"20261118","exec":"20261119","i0":211,"i1":215,"ai":290,"ae":291,"port":-0.092306,"bench":-0.070858,"excess":-0.021449,"n_sell":19,"n_buy":19,"amount":2111426.0,"fees":1077.2,"turnover":0.927187,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1605,"skipped":{"no bar on the scoring date (suspended or delisted)":32,"ST inside the window":90},"fwd_top":-0.099508,"fwd_all":-0.068241,"hit_top":0.0,"hit_all":0.081287},{"i":44,"signal":"20261125","exec":"20261126","i0":216,"i1":220,"ai":295,"ae":296,"port":0.101306,"bench":0.071076,"excess":0.03023,"n_sell":13,"n_buy":13,"amount":1323757.0,"fees":673.55,"turnover":0.640412,"n_drop":0,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1603,"skipped":{"no bar on the scoring date (suspended or delisted)":33,"ST inside the window":91},"fwd_top":0.094148,"fwd_all":0.070535,"hit_top":0.95,"hit_all":0.881287},{"i":45,"signal":"20261202","exec":"20261203","i0":221,"i1":222,"ai":300,"ae":301,"port":-0.021789,"bench":-0.024206,"excess":0.002417,"n_sell":18,"n_buy":17,"amount":1960025.0,"fees":1012.0,"turnover":0.860994,"n_drop":1,"n_cut":0,"n_wait":0,"n_div":0,"n_scored":1605,"skipped":{"no bar on the scoring date (suspended or delisted)":32,"ST inside the window":90},"fwd_top":null,"fwd_all":null,"hit_top":null,"hit_all":null}],"reference":{"source":"Tushare index_daily（收盘点位）","fetched":"2026-12-05 12:22","start":"20260105","end":"20261204","indices":[{"code":"000001.SH","name":"上证指数","ret":-0.10059303576485135,"mdd":-0.180574967260426,"days":223},{"code":"000300.SH","name":"沪深300","ret":-0.15090989325685789,"mdd":-0.22954566377626062,"days":223},{"code":"000905.SH","name":"中证500","ret":-0.16156421306095836,"mdd":-0.35078172116975104,"days":223},{"code":"000852.SH","name":"中证1000","ret":-0.2171658962996591,"mdd":-0.3822935343497582,"days":223},{"code":"399303.SZ","name":"国证2000","ret":-0.21056737811213178,"mdd":-0.3791674573840097,"days":223},{"code":"000985.CSI","name":"中证全指","ret":-0.18067749255187682,"mdd":-0.30117333010312,"days":223}],"pool":{"n":1704,"ret":-0.208,"median":-0.2525,"up":0.1549,"mdd":-0.307791}}}</script>
+<script>
+/* tabby · webreport.js —— 模拟交易监控台的交互（由 tabby/webreport.py 内联进单文件 HTML）
+   数据在 <script type="application/json" id="data"> 里，全部由 webreport.py 算好，这里只做排版。
+   外观是深色行情终端：颜色从样式表的变量里取（红涨绿跌，琥珀色强调），图表与表格共用一套。
+   左侧标签切换页面；地址栏 # 后面跟着当前页面，浏览器的前进 / 后退可以在页面间走。 */
+(function () {
+  'use strict';
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const M = D.meta, S = D.summary, DY = D.daily, P = D.periods, R = D.rounds || [];
+  const FULL = !!document.getElementById('view-picks');       // a page built with only="overview" carries the overview alone
+  const PAST = 20, FUTURE = 5, NS = 'http://www.w3.org/2000/svg';
+  const cssVar = (name, fallback) => { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fallback; };
+  const C = {ink: cssVar('--ink', '#e8edf4'), up: cssVar('--up', '#ff5964'), down: cssVar('--down', '#2bc48a'), acc: cssVar('--acc', '#ffb545'),
+             blue: cssVar('--blue', '#5b9cff'), gray: cssVar('--dim', '#74839a'), grid: cssVar('--grid', '#1a222d'),
+             lbl: cssVar('--mut', '#9aa8bb'), axis: cssVar('--axis', '#34404f')};
+  const $ = (s, r) => (r || document).querySelector(s);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const WEEK = '日一二三四五六';
+  const weekday = d => '周' + WEEK[new Date(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6)).getDay()];
+  const cn = d => `${d.slice(0, 4)} 年 ${+d.slice(4, 6)} 月 ${+d.slice(6)} 日`;
+  const md = d => d ? `${+d.slice(4, 6)}-${d.slice(6)}` : '—';
+  const iso = d => `${d.slice(0, 4)}-${+d.slice(4, 6)}-${d.slice(6)}`;
+  const dash = x => x == null || Number.isNaN(x);
+  const pct = (x, n = 2) => dash(x) ? '—' : (x > 0 ? '+' : x < 0 ? '-' : '') + Math.abs(x * 100).toFixed(n) + '%';
+  const pp = x => dash(x) ? '—' : (x > 0 ? '+' : x < 0 ? '-' : '') + Math.abs(x * 100).toFixed(1) + ' pp';      // percentage points
+  const plain = (x, n = 1) => dash(x) ? '—' : (x * 100).toFixed(n) + '%';     // shares and rates carry no sign
+  const cls = x => dash(x) || x === 0 ? 'flat' : x > 0 ? 'up' : 'down';
+  const pc = (x, n = 2) => `<span class="${cls(x)}">${pct(x, n)}</span>`;
+  const num = (x, n = 0) => dash(x) ? '—' : Number(x).toLocaleString('en-US', {minimumFractionDigits: n, maximumFractionDigits: n});
+  const amt = (x, n = 2) => `<span class="${cls(x)}">${dash(x) ? '—' : (x > 0 ? '+' : x < 0 ? '-' : '') + num(Math.abs(x), n)}</span>`;
+  const fx = (x, n = 2) => dash(x) ? '—' : Number(x).toFixed(n);
+  const nameOf = c => esc(D.names[c] || D.codes[c]);
+  const sign = s => /^[+＋]/.test(s) ? 'up' : /^[-−]/.test(s) ? 'down' : '';      // the tone of a signed figure
+
+  const ACT = ['', '买入', '保留', '卖出', '卖出', '卖出', '跳过', '跳过', '其他'];
+  const ACT_WHY = {3: '排名跌出保留缓冲区，卖出', 4: '信号日无法评分（停牌、ST 或历史不足），卖出',
+                   5: '此前未卖出，继续等待可成交的开盘', 6: '一手已超过单只仓位额度，跳过', 7: '本次调仓资金不足，跳过'};
+  const EV = ['除权除息', '买入放弃', '买入缩减', '卖出顺延', '其他', '订单顺延'];
+  const EV_CLS = ['e0', 'e1', 'e2', 'e3', 'e9', 'e3'];
+  const DROP = ['', '开盘涨停，买不进', '停牌，无报价', '资金不足'];
+  const SKIP = {'no bar on the scoring date (suspended or delisted)': '停牌或已退市', 'ST inside the window': '窗口内曾为 ST',
+                'less than 45 rows of history': '历史不足 45 行', 'NaN inside the window': '指标缺失',
+                'indicators failed': '指标计算失败', 'non-positive adjusted close': '复权价非正'};
+  const DEFAULT_OFS = []; for (let i = 1 - PAST; i <= FUTURE; i++) DEFAULT_OFS.push(i);
+
+  let cur = 0;                                   // the selected period; the last one that has a return
+  for (let i = P.length - 1; i >= 0; i--) if (P[i].port != null) { cur = i; break; }
+  let filter = 'acted', active = 'rounds', PER_PAGE = 50, page = 'overview';
+  const view = {rounds: {q: '', key: 1, dir: 1, page: 0}, fills: {q: '', key: 0, dir: 1, page: 0}, events: {q: '', key: 0, dir: 1, page: 0}};
+  const runAt = {}, dayAt = {};                  // replay days (by daily.csv) and the wider axis the bars sit on
+  DY.date.forEach((d, i) => { runAt[d] = i; });
+  (D.axis || []).forEach((d, i) => { dayAt[d] = i; });
+  const roundBySell = {};                        // code|sell date -> round, for the result of each sell
+  R.forEach((r, k) => { if (r[4]) roundBySell[r[0] + '|' + r[4]] = k; });
+
+  // ---------- 外壳：侧栏、顶栏指标、KPI、小结
+  // 页面就是左侧的标签按钮；地址栏 # 后面跟页面名，所以没有元素的 id 与页面名同名（打包时会检查）
+  const PAGES = Array.from(document.querySelectorAll('.nav-i'), b => b.dataset.v);
+  function shell() {
+    const live = M.mode === 'live', last = DY.date.length - 1, day = last ? DY.nav[last] / DY.nav[last - 1] - 1 : 0;
+    $('#s-name').textContent = M.name; $('#s-model').textContent = M.model_cn; $('#s-mode').textContent = live ? '线上模拟盘' : '历史回放';
+    $('#s-built').textContent = M.built;
+    $('#s-asof').textContent = `截至 ${iso(M.end)} 收盘`;
+    $('#s-nav').textContent = fx(DY.nav[last], 4); $('#s-navd').textContent = pct(S.ret); $('#s-navd').className = cls(S.ret);
+    const w = 170, h = 40, lo = Math.min.apply(null, DY.nav), hi = Math.max.apply(null, DY.nav);
+    if (last) {                                  // the NAV path at a glance
+      const line = path(DY.nav.map((v, i) => [w * i / last, h - 3 - (h - 6) * (v - lo) / (hi - lo || 1)]));
+      $('#spark').innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" xmlns="${NS}">` +
+        `<path d="${line}L${w} ${h}L0 ${h}Z" fill="${C.acc}" opacity=".12"/><path d="${line}" fill="none" stroke="${C.acc}" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+    }
+    const dot = $('#s-dot'), pend = $('#s-pending');
+    const nHeld = FULL ? D.holdings.length : M.n_held, nPend = FULL ? D.pending.length : M.n_pending;   // a public page carries the counts only
+    if (M.awaiting) {
+      const due = P[P.length - 1].exec;
+      dot.className = 'dot amber pulse';
+      pend.textContent = `${nPend} 笔订单待${due ? md(due) : '下一交易日'}开盘成交`;
+    } else {
+      dot.className = 'dot';
+      pend.textContent = live ? `持仓 ${nHeld} 只，没有待执行的订单` : `${num(S.n_fills)} 笔成交 · ${S.n_periods} 次调仓`;
+    }
+    if (FULL) {                                    // the tab badges and the footnote of the rules page
+      $('#b-picks').textContent = `${P.length} 期`;
+      $('#b-trades').textContent = `${num(S.n_fills)} 笔`;
+      $('#b-hold').textContent = D.holdings.length ? `${D.holdings.length} 只` : '';
+      $('#b-hold').classList.toggle('hide', !D.holdings.length);
+      $('#f-note').textContent = `本页为${live ? '模拟盘的记账结果' : '历史数据回放的模拟交易结果'}，不代表真实成交，也不预示未来表现，不构成投资建议。`;
+    }
+    $('#ticks').innerHTML = [
+      ['净值', fx(DY.nav[last], 4), ''], ['当日', pct(day), cls(day)], ['累计', pct(S.ret), cls(S.ret)],
+      ['相对基准', pp(S.excess), cls(S.excess)], ['期末回撤', pct(S.dd_last), cls(S.dd_last)],
+    ].map(t => `<div class="tick"><span>${t[0]}</span><b class="${t[2]}">${t[1]}</b></div>`).join('');
+    $('#kpis').innerHTML = D.cards.map(c => {
+      const d = c.d.match(/^[+＋\-−]/) ? sign(c.d) : '';      // a signed sub-line takes its colour from its sign, a flag turns amber
+      return `<div class="kpi"><div class="v ${sign(c.v)}">${esc(c.v)}${c.small ? `<small>${esc(c.small)}</small>` : ''}</div>` +
+        `<div class="k">${esc(c.k)}</div><div class="d ${d || (c.down ? 'warn' : '')}">${esc(c.d)}</div></div>`;
+    }).join('');
+    $('#opinion').innerHTML = D.opinion;
+    $('#points').innerHTML = D.points.map(p => `<p>${p}</p>`).join('');
+    $('#src-name').textContent = M.name; $('#src-bench').textContent = M.bench;
+    document.querySelectorAll('.keep-n').forEach(el => { el.textContent = M.keep_rank; });
+  }
+  function showPage(id, push) {                  // one page at a time on the right; the address bar remembers which
+    page = PAGES.includes(id) ? id : 'overview';
+    document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + page));
+    document.querySelectorAll('.nav-i').forEach(b => {
+      const on = b.dataset.v === page;
+      b.classList.toggle('on', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    const lbl = $(`.nav-i[data-v="${page}"] .lbl`), title = lbl ? lbl.textContent : $(`#view-${page}`).dataset.title;
+    $('#v-title').textContent = title;
+    document.title = `${title}｜${M.name}｜模拟交易监控`;
+    if (push && location.hash !== '#' + page) location.hash = page;
+    window.scrollTo(0, 0);
+  }
+
+  // ---------- SVG 工具
+  const f1 = x => (Math.round(x * 10) / 10).toString();
+  const path = pts => 'M' + pts.map(p => f1(p[0]) + ' ' + f1(p[1])).join('L');
+  function grid(x0, x1, ys, labels) {
+    return ys.map((y, i) => `<line x1="${x0}" y1="${f1(y)}" x2="${x1}" y2="${f1(y)}" stroke="${C.grid}" stroke-width="1"/>` +
+      `<text x="${x0 - 8}" y="${f1(y + 4)}" font-size="11" fill="${C.lbl}" text-anchor="end">${esc(labels[i])}</text>`).join('');
+  }
+  function legend(items) {
+    let cx = 70, s = '';
+    for (const it of items) {
+      s += `<rect x="${cx}" y="11" width="12" height="12" rx="2" fill="${it[1]}"/>` +
+           `<text x="${cx + 17}" y="21" font-size="12" fill="${C.lbl}">${esc(it[0])}</text>`;
+      cx += 17 + 12 * it[0].length + 26;
+    }
+    return s;
+  }
+  function nice(lo, hi, steps) {                 // bounds whose quarter is a round step, at most 5 steps apart
+    if (!(hi > lo)) { lo -= 0.01; hi += 0.01; }
+    const pad = (hi - lo) * 0.08;
+    lo -= pad; hi += pad;
+    for (const step of steps) {
+      const y0 = Math.floor(lo / step + 1e-9) * step, y1 = Math.ceil(hi / step - 1e-9) * step;
+      if ((y1 - y0) / step <= 5.0001) return {y0, y1, step};
+    }
+    return {y0: lo, y1: hi, step: (hi - lo) / 4};
+  }
+  function ticks(sc, fmt) {
+    const out = [];
+    for (let k = 0; k * sc.step <= sc.y1 - sc.y0 + 1e-9; k++) out.push(fmt(sc.y0 + k * sc.step));
+    return out;
+  }
+  function vb(svg, e) {                          // pointer position in viewBox units
+    const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    return pt.matrixTransform(svg.getScreenCTM().inverse());
+  }
+  function tip(e, html) {
+    const t = $('#tip');
+    t.innerHTML = html; t.style.display = 'block';
+    t.style.left = Math.min(e.clientX + 14, window.innerWidth - t.offsetWidth - 8) + 'px';
+    t.style.top = Math.min(e.clientY + 16, window.innerHeight - t.offsetHeight - 8) + 'px';
+  }
+  const hideTip = () => { $('#tip').style.display = 'none'; };
+  function band(id, left, right) {               // the x-range of the selected period
+    const b = $(id);
+    if (left == null) { b.setAttribute('visibility', 'hidden'); return; }
+    b.setAttribute('visibility', 'visible');
+    b.setAttribute('x', f1(left)); b.setAttribute('width', f1(Math.max(right - left, 0)));
+  }
+
+  // ---------- 图1：净值走势与基准，下方为回撤
+  const NAV = {};
+  function chartNav() {
+    const n = DY.date.length, X0 = 70, X1 = 990, T = 56, B1 = 336, T2 = 384, B2 = 452, H = 486;
+    const X = i => X0 + (X1 - X0) * (i + 0.5) / n, half = (X1 - X0) / n / 2;
+    let peak = -Infinity;
+    const dd = DY.nav.map(v => { peak = Math.max(peak, v); return v / peak - 1; });
+    const sc = nice(Math.min.apply(null, DY.nav.concat(DY.bench)), Math.max.apply(null, DY.nav.concat(DY.bench)),
+                    [0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5]);
+    const Y = v => T + (B1 - T) * (sc.y1 - v) / (sc.y1 - sc.y0);
+    const mdd = Math.min.apply(null, dd.concat([0]));
+    const floor = [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1].find(v => v >= -mdd) || 1;
+    const Yd = v => T2 + (B2 - T2) * v / -floor;
+    const line = (vals, color, w) => n === 1 ? `<circle cx="${f1(X(0))}" cy="${f1(Y(vals[0]))}" r="3.6" fill="${color}"/>` :
+      `<path d="${path(vals.map((v, i) => [X(i), Y(v)]))}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linejoin="round"/>`;
+    const months = [];                           // the first session of every month
+    DY.date.forEach((d, i) => { if (!i || d.slice(0, 6) !== DY.date[i - 1].slice(0, 6)) months.push(i); });
+    const years = DY.date[0].slice(0, 4) !== DY.date[n - 1].slice(0, 4);
+    const lab = ticks(sc, v => v.toFixed(2));
+    $('#nav-chart').innerHTML =
+      `<svg viewBox="0 0 1060 ${H}" width="100%" xmlns="${NS}" font-family="inherit">` +
+      grid(X0, X1, ticks(sc, v => v).map(Y), lab) +
+      months.map(i => `<line x1="${f1(X(i))}" y1="${T}" x2="${f1(X(i))}" y2="${B2}" stroke="${C.grid}"/>` +
+        `<text x="${f1(X(i))}" y="${B2 + 18}" font-size="12" fill="${C.lbl}" text-anchor="middle">${years ? DY.date[i].slice(0, 4) + '/' : ''}${+DY.date[i].slice(4, 6)}月</text>`).join('') +
+      `<rect id="nav-band" x="0" y="${T}" width="0" height="${B2 - T}" fill="${C.acc}" opacity="0.09"/>` +
+      grid(X0, X1, [Yd(0), Yd(-floor / 2), Yd(-floor)], ['0', pct(-floor / 2, 1), pct(-floor, 1)]) +
+      `<text x="${X0}" y="${T2 - 10}" font-size="11" fill="${C.lbl}">组合回撤</text>` +
+      `<path d="${path([[X(0), Yd(0)]].concat(dd.map((v, i) => [X(i), Yd(v)]), [[X(n - 1), Yd(0)]]))}Z" fill="${C.down}" opacity="0.2"/>` +
+      `<path d="${path(dd.map((v, i) => [X(i), Yd(v)]))}" fill="none" stroke="${C.down}" stroke-width="1.4"/>` +
+      line(DY.bench, C.blue, 1.8) + line(DY.nav, C.acc, 2.6) +
+      `<g id="nav-x" visibility="hidden"><line id="nav-xl" y1="${T}" y2="${B2}" stroke="${C.axis}"/>` +
+      `<circle id="nav-d1" r="3.6" fill="#0b0f15" stroke="${C.blue}" stroke-width="2"/><circle id="nav-d2" r="3.6" fill="#0b0f15" stroke="${C.acc}" stroke-width="2"/></g>` +
+      `<rect id="nav-hit" x="${X0}" y="${T}" width="${X1 - X0}" height="${B2 - T}" fill="transparent" style="cursor:crosshair;touch-action:pan-y"/>` +
+      legend([['组合', C.acc], ['基准', C.blue]]) +
+      `<text x="${X1}" y="20" font-size="11" fill="${C.lbl}" text-anchor="end">净值（${esc(cn(M.first_signal))} = 1）</text></svg>`;
+    Object.assign(NAV, {X, half, n});
+    const svg = $('#nav-chart svg'), hit = $('#nav-hit');
+    const at = x => Math.max(0, Math.min(n - 1, Math.round((x - X0) / (X1 - X0) * n - 0.5)));
+    function show(i) {
+      const x = f1(X(i));
+      $('#nav-x').setAttribute('visibility', 'visible');
+      $('#nav-xl').setAttribute('x1', x); $('#nav-xl').setAttribute('x2', x);
+      $('#nav-d1').setAttribute('cx', x); $('#nav-d1').setAttribute('cy', Y(DY.bench[i]));
+      $('#nav-d2').setAttribute('cx', x); $('#nav-d2').setAttribute('cy', Y(DY.nav[i]));
+      const day = i ? DY.nav[i] / DY.nav[i - 1] - 1 : 0;
+      $('#nav-readout').innerHTML = `<b>${md(DY.date[i])} ${weekday(DY.date[i])}</b>｜组合 <b>${fx(DY.nav[i], 4)}</b>｜基准 ${fx(DY.bench[i], 4)}` +
+        `｜当日 ${pct(day)}｜超额 ${pct(DY.nav[i] - DY.bench[i])}｜回撤 ${pct(dd[i])}`;
+    }
+    hit.addEventListener('pointermove', e => show(at(vb(svg, e).x)));
+    hit.addEventListener('pointerleave', () => show(n - 1));
+    hit.addEventListener('click', e => {              // open the picks page with that period selected
+      if (!FULL) return;
+      const j = Math.max(DY.period[at(vb(svg, e).x)] - 1, 0);      // read the pointer before the chart's page is hidden
+      showPage('picks', true); go(j, false);
+    });
+    show(n - 1);
+  }
+  function markNav() {                           // shade the selected period in 图1
+    const p = P[cur];
+    band('#nav-band', p.i0 == null ? null : NAV.X(p.i0) - NAV.half, NAV.X(p.i1) + NAV.half);
+  }
+  // ---------- 图2：每期收益，组合与基准各一根柱
+  const PC = {};
+  function chartPeriods() {
+    const n = Math.max(P.length, 1), X0 = 70, X1 = 990, T = 56, H = 316, plotH = H - 46 - 56, B = T + plotH;
+    const slot = (X1 - X0) / n, bw = slot * 0.33, wide = slot >= 110;     // value labels only where they cannot touch
+    let lo = 0, hi = 0;
+    P.forEach(p => { if (p.port != null) { lo = Math.min(lo, p.port * 1.35, p.bench * 1.35); hi = Math.max(hi, p.port * 1.2, p.bench * 1.2); } });
+    const sc = nice(lo, hi, [0.005, 0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5]);
+    const Y = v => T + plotH * (sc.y1 - v) / (sc.y1 - sc.y0);
+    let s = `<svg viewBox="0 0 1060 ${H}" width="100%" xmlns="${NS}" font-family="inherit">` +
+      grid(X0, X1, ticks(sc, v => v).map(Y), ticks(sc, v => pct(v, 1))) +
+      `<rect id="per-band" x="0" y="${T}" width="0" height="${plotH}" fill="${C.acc}" opacity="0.1"/>`;
+    P.forEach((p, j) => {
+      const cx = X0 + slot * j + slot / 2;
+      if (j % 5 === 0 || j === P.length - 1)
+        s += `<text x="${f1(cx)}" y="${B + 18}" font-size="11.5" fill="${C.lbl}" text-anchor="middle">${p.i}</text>`;
+      if (p.port == null) return;
+      [[p.bench, cx - slot * 0.33, C.blue], [p.port, cx - slot * 0.33 + bw, C.acc]].forEach(bar => {
+        const v = bar[0], x = bar[1], y = v >= 0 ? Y(v) : Y(0), h = Math.abs(Y(v) - Y(0)), w = Math.max(bw - 3, 2);
+        s += `<rect x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(Math.max(h, 0.8))}" rx="2" fill="${bar[2]}"/>`;
+        if (wide) s += `<text x="${f1(x + w / 2)}" y="${f1(v >= 0 ? y - 6 : y + h + 14)}" font-size="10.8" fill="${C.ink}" text-anchor="middle" font-weight="600">${pct(v, 1)}</text>`;
+      });
+    });
+    s += `<line x1="${X0}" y1="${f1(Y(0))}" x2="${X1}" y2="${f1(Y(0))}" stroke="${C.axis}"/>` +
+      P.map((p, j) => `<rect class="phit" data-j="${j}" x="${f1(X0 + slot * j)}" y="${T}" width="${f1(slot)}" height="${plotH}" fill="transparent" style="cursor:pointer;touch-action:pan-y"/>`).join('') +
+      legend([['组合', C.acc], ['基准', C.blue]]);
+    if (!P.some(p => p.port != null)) {           // no holding period has completed yet: say so instead of an empty plot
+      const due = P[P.length - 1].exec;
+      s += `<text x="${f1((X0 + X1) / 2)}" y="${f1(T + plotH / 2 - 8)}" font-size="15" fill="${C.ink}" text-anchor="middle">还没有走完的调仓期</text>` +
+        `<text x="${f1((X0 + X1) / 2)}" y="${f1(T + plotH / 2 + 16)}" font-size="12.5" fill="${C.lbl}" text-anchor="middle">订单在${due ? md(due) : '下一个交易日'}开盘成交，第一个调仓期的收益此后画在这里</text>`;
+    }
+    s += `<text x="${X1}" y="20" font-size="11" fill="${C.lbl}" text-anchor="end">单位：%（每 ${M.hold} 个交易日一期）</text></svg>`;
+    $('#per-chart').innerHTML = s;
+    Object.assign(PC, {X0, slot});
+    const svg = $('#per-chart svg'), hitOf = e => e.target.closest('.phit');
+    const read = j => {
+      const p = P[j];
+      $('#per-readout').innerHTML = p.port == null ?
+        `第 ${p.i} 期<b>待执行</b>：信号日 ${md(p.signal)}，订单在下一个交易日开盘成交` :
+        `<b>第 ${p.i} 期</b>（信号 ${md(p.signal)} → 执行 ${md(p.exec)}）｜组合 ${pct(p.port)}｜基准 ${pct(p.bench)}｜超额 ${pct(p.excess)}`;
+    };
+    svg.addEventListener('pointermove', e => { const r = hitOf(e); if (r) read(+r.dataset.j); });
+    svg.addEventListener('pointerleave', () => read(cur));
+    svg.addEventListener('click', e => { const r = hitOf(e); if (r) go(+r.dataset.j, false); });
+    PC.read = read;
+    read(cur);
+  }
+  function markPeriods() {                       // shade and read out the selected period in 图2 (a pending one is not shaded)
+    const done = P[cur].port != null;
+    band('#per-band', done ? PC.X0 + PC.slot * cur : null, done ? PC.X0 + PC.slot * (cur + 1) : 0);
+    PC.read(cur);
+  }
+
+  // ---------- 图3：已平仓单笔收益分布
+  function chartHist() {
+    const edges = [-0.10, -0.05, -0.02, 0, 0.02, 0.05, 0.10];
+    const names = ['-10% 以下', '-10% ~ -5%', '-5% ~ -2%', '-2% ~ 0%', '0% ~ 2%', '2% ~ 5%', '5% ~ 10%', '10% 以上'];
+    const rets = R.filter(r => !r[14] && r[10] != null).map(r => r[10]);
+    const counts = new Array(8).fill(0);
+    rets.forEach(v => { const k = edges.findIndex(e => v <= e); counts[k < 0 ? 7 : k]++; });
+    const X0 = 70, X1 = 990, T = 56, H = 330, plotH = H - 46 - 56;
+    const vmax = Math.max.apply(null, counts.concat([1])) * 1.22, bw = (X1 - X0) / 8 * 0.5;
+    const Y = v => T + plotH - v / vmax * plotH, gl = [0, 1, 2, 3, 4].map(k => vmax * k / 4);
+    $('#hist-chart').innerHTML = `<svg viewBox="0 0 1060 ${H}" width="100%" xmlns="${NS}" font-family="inherit">` +
+      grid(X0, X1, gl.map(Y), gl.map(v => String(Math.round(v)))) +
+      counts.map((v, i) => {
+        const cx = X0 + (X1 - X0) * (i + 0.5) / 8, y = Y(v), h = Y(0) - y;
+        return `<rect x="${f1(cx - bw / 2)}" y="${f1(y)}" width="${f1(bw)}" height="${f1(h)}" rx="3" fill="${i < 4 ? C.down : C.up}" fill-opacity="${v ? 0.8 : 0.3}"/>` +
+          `<text x="${f1(cx)}" y="${f1(y - 7)}" font-size="11.5" fill="${C.ink}" text-anchor="middle" font-weight="600">${v}</text>` +
+          `<text x="${f1(cx)}" y="${f1(Y(0) + 18)}" font-size="12" fill="${C.lbl}" text-anchor="middle">${names[i]}</text>`;
+      }).join('') + `<text x="${X1}" y="20" font-size="11" fill="${C.lbl}" text-anchor="end">单位：笔</text></svg>`;
+    const avg = rets.length ? rets.reduce((a, b) => a + b, 0) / rets.length : null;
+    $('#hist-readout').innerHTML = `已平仓 <b>${rets.length}</b> 笔｜平均 ${pct(avg)}｜中位数 ${pct(S.median)}`;
+  }
+
+  // ---------- K 线缩略图：模型看到的 20 根（压暗）与其后 5 根，都是红涨绿跌
+  // bars 是扁平数组：每根 K 线 4 个数（开、高、低、收，单位为信号日收盘价的千分之一），缺的 K 线为 null
+  const barAt = (bars, i) => bars && bars[4 * i] != null ? bars.slice(4 * i, 4 * i + 4) : null;
+  function kline(bars, ofs, p, row, k) {
+    const W = 150, H = 38, gap = 7, pitch = (W - gap) / (PAST + FUTURE), bw = Math.max(Math.floor(pitch * 0.62), 2);
+    const X = i => (i < PAST ? i * pitch : gap + i * pitch) + pitch / 2;
+    const dot = (x, y, dash) => `<circle cx="${f1(x)}" cy="${f1(y)}" r="2.6" fill="#10151d" stroke="${C.ink}" stroke-width="1.4"${dash ? ' stroke-dasharray="1.5 1.5"' : ''}/>`;
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < PAST + FUTURE; i++) { const b = barAt(bars, i); if (b) { lo = Math.min(lo, b[2]); hi = Math.max(hi, b[1]); } }
+    if (lo > hi) return `<svg class="kline" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"></svg>`;
+    const pad = (hi - lo) * 0.08 || 1;
+    const Y = v => 2 + (H - 4) * (hi + pad - v) / (hi - lo + 2 * pad);
+    let s = `<svg class="kline" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" data-k="${k}">`;
+    for (let i = 0; i < PAST + FUTURE; i++) {
+      const b = barAt(bars, i);
+      if (!b) continue;
+      const up = b[3] >= b[0], fut = i >= PAST, col = up ? C.up : C.down, o = fut ? 1 : 0.42;
+      const top = Y(Math.max(b[0], b[3])), bot = Y(Math.min(b[0], b[3]));
+      s += `<line x1="${f1(X(i))}" y1="${f1(Y(b[1]))}" x2="${f1(X(i))}" y2="${f1(Y(b[2]))}" stroke="${col}" stroke-opacity="${o}"/>` +
+           `<rect x="${f1(X(i) - bw / 2)}" y="${f1(top)}" width="${bw}" height="${f1(Math.max(bot - top, 1))}" fill="${col}" fill-opacity="${o}"/>`;
+    }
+    const cut = PAST * pitch + gap / 2;
+    s += `<line x1="${f1(cut)}" y1="1" x2="${f1(cut)}" y2="${H - 1}" stroke="${C.lbl}" stroke-dasharray="2 2" stroke-opacity="0.55"/>`;
+    const r = row[6] != null ? R[row[6]] : null, off = ofs || DEFAULT_OFS, entry = barAt(bars, PAST);
+    if (r && entry && r[1] === p.exec) s += dot(X(PAST), Y(entry[0]));     // the entry, at the open of the next day
+    if (r && r[4]) {                               // the exit, when it falls inside the five forward bars
+      const j = off.indexOf(dayAt[r[4]] - p.ai), exit = barAt(bars, j);
+      if (j >= PAST && exit) s += dot(X(j), Y(exit[0]), true);
+    }
+    return s + '</svg>';
+  }
+
+  // ---------- 选股清单
+  function outcome(r, p) {
+    const rt = r[6] != null ? R[r[6]] : null, e = p.exec;
+    const wait = !e || !(e in runAt);              // the replay has not reached the execution day
+    const two = (a, b) => `${a}<span class="sub">${b}</span>`;
+    const div = rt && rt[8] ? ` · 红利 ${num(rt[8], 2)} 元` : '';
+    if (r[4] === 1 && rt) return rt[14] ?
+      two(`${md(rt[1])} 开盘 ${fx(rt[2])} 买入 ${num(rt[3])} 股`, `持有中 · 现价 ${fx(rt[15])} · ${pc(rt[10])}`) :
+      two(`${md(rt[1])} 开盘 ${fx(rt[2])} 买入 ${num(rt[3])} 股`, `${md(rt[4])} 开盘 ${fx(rt[5])} 卖出 · ${pc(rt[10])}${div}`);
+    if (r[4] === 1) return wait ? two(`待执行：${e ? md(e) : '下一交易日'} 开盘买入`, '订单已生成，尚未成交') :
+      two(`${md(e)} ${DROP[r[7]] || '放弃'}`, '仓位空置到下次调仓');
+    if (r[4] === 2 && rt) return rt[14] ? two(`${md(rt[1])} 买入 ${fx(rt[2])} · 继续持有`, `持有中 · ${pc(rt[10])}`) :
+      two(`${md(rt[1])} 买入 ${fx(rt[2])} · 本期保留`, `${md(rt[4])} 开盘 ${fx(rt[5])} 卖出 · ${pc(rt[10])}${div}`);
+    if ((r[4] === 3 || r[4] === 4 || r[4] === 5) && rt) return rt[14] ?
+      two(`${md(rt[1])} 买入 ${fx(rt[2])}`, wait ? `待卖出：${e ? md(e) : '下一交易日'} 开盘` : '卖出待成交（停牌或跌停开盘）') :
+      two(`${md(rt[4])} 开盘 ${fx(rt[5])} 卖出${rt[4] !== e ? '（原定 ' + md(e) + '，顺延）' : ''}`, `${pc(rt[10])} · ${amt(rt[9])} 元${div}`);
+    if (r[4] === 6 || r[4] === 7) return two(ACT_WHY[r[4]], '未买入');
+    return '—';
+  }
+  function renderPicks() {
+    const p = P[cur], pk = D.picks[p.signal] || {rows: [], bars: [], ofs: []};
+    const shown = [];
+    pk.rows.forEach((r, k) => { if (filter === 'all' || r[4] > 0) shown.push(k); });
+    const acted = pk.rows.filter(r => r[4] > 0).length;
+    $('#filter-note').textContent = `本表 ${num(pk.rows.length)} 只：前 ${M.top} 名与所有有动作的持仓；其中持仓相关 ${acted} 只`;
+    $('#pick-rows').innerHTML = '<thead><tr><th>排名</th><th class="l">K 线：前 20 日（模型输入）｜ 后 5 日</th><th class="l">名称 / 代码</th><th class="l">行业</th>' +
+      '<th>P(涨)</th><th>信号收盘</th><th class="l">动作</th><th>后 5 日</th><th class="l">成交与结果</th></tr></thead><tbody>' +
+      (shown.length ? shown.map(k => {
+        const r = pk.rows[k], why = ACT_WHY[r[4]] || (r[4] === 9 ? D.odd[D.codes[r[1]]] || '' : '');
+        return '<tr>' + `<td>${r[0] == null ? '—' : r[0]}</td><td class="l">${kline(pk.bars[k], pk.ofs[k], p, r, k)}</td>` +
+          `<td class="l">${nameOf(r[1])}<span class="sub code">${esc(D.codes[r[1]])}</span></td><td class="l">${esc(D.industries[r[1]] || '—')}</td>` +
+          `<td>${fx(r[2], 3)}</td><td>${fx(r[3])}</td>` +
+          `<td class="l"><span class="act a${r[4] || 0}" title="${esc(why)}">${ACT[r[4]] || ACT[8]}</span></td>` +
+          `<td>${pc(r[5])}</td><td class="l">${outcome(r, p)}</td></tr>`;
+      }).join('') : '<tr><td colspan="9" class="l">这一期没有持仓相关的股票。</td></tr>') + '</tbody>';
+    document.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b.dataset.f === filter));
+  }
+
+  // ---------- 本期成交与事件
+  function renderPeriodFills() {
+    const p = P[cur], e = p.exec, wait = !e || !(e in runAt);
+    $('#pf-title').textContent = `本期成交（${wait ? '待执行' : md(e) + ' 开盘'}）`;
+    if (wait) {
+      const rows = D.pending.slice().sort((a, b) => b[1] - a[1]);     // sells first, as the engine fills them
+      $('#pfills').innerHTML = '<thead><tr><th>方向</th><th class="l">名称 / 代码</th><th>股数</th><th class="l">说明</th></tr></thead><tbody>' +
+        (rows.length ? rows.map(o => `<tr><td><span class="act a${o[1] ? 3 : 1}">${o[1] ? '卖出' : '买入'}</span></td><td class="l">${who(o[0])}</td>` +
+          `<td>${num(o[2])}</td><td class="l">${e ? md(e) : '下一交易日'} 开盘执行，尚未成交</td></tr>`).join('') :
+          '<tr><td colspan="4" class="l">没有待执行的订单。</td></tr>') + '</tbody>';
+    } else {
+      $('#pfills').innerHTML = '<thead><tr><th>方向</th><th class="l">名称 / 代码</th><th>股数</th><th>成交价</th><th>成交额（元）</th><th>费用（元）</th><th>买入日</th><th class="l">本笔收益</th></tr></thead><tbody>' +
+        D.trades.filter(f => f[0] === e).map(f => {
+          const sell = f[2] === 1, rt = sell ? R[roundBySell[f[1] + '|' + f[0]]] : null;
+          return `<tr><td><span class="act a${sell ? 3 : 1}">${sell ? '卖出' : '买入'}</span></td><td class="l">${who(f[1])}</td>` +
+            `<td>${num(f[3])}</td><td>${fx(f[4])}</td><td>${num(f[5])}</td><td>${num(f[6], 2)}</td><td>${rt ? md(rt[1]) : '—'}</td>` +
+            `<td class="l">${rt ? pc(rt[10]) + '<span class="sub">' + amt(rt[9]) + ' 元</span>' : '新开仓'}</td></tr>`;
+        }).join('') + '</tbody>';
+    }
+    const evs = D.events.filter(x => x[0] in runAt && Math.max(DY.period[runAt[x[0]]] - 1, 0) === cur);
+    $('#pevents-wrap').classList.toggle('hide', !evs.length);
+    $('#pevents').innerHTML = evs.length ? '<thead><tr><th>日期</th><th class="l">类型</th><th class="l">名称 / 代码</th><th class="l">说明</th></tr></thead><tbody>' +
+      evs.map(x => `<tr><td>${md(x[0])}</td><td class="l"><span class="act ${EV_CLS[x[2]] || 'e9'}">${EV[x[2]] || EV[4]}</span></td>` +
+        `<td class="l">${who(x[1])}</td><td class="l" style="white-space:normal">${esc(x[3])}</td></tr>`).join('') + '</tbody>' : '';
+  }
+  function periodInfo() {
+    const p = P[cur];
+    $('#picks-title').textContent = `第 ${p.i} 期选股清单`;
+    $('#per-label').textContent = `第 ${p.i} / ${P.length} 期`;
+    $('#p-prev').disabled = cur === 0; $('#p-next').disabled = cur === P.length - 1;
+    const when = p.i0 == null ? `；订单待${p.exec ? cn(p.exec) : '下一交易日'}开盘执行` : ` → <b>${cn(p.exec)}（${weekday(p.exec)}）</b> 开盘执行`;
+    const stat = p.port == null ? `待执行：卖 ${D.pending.filter(o => o[1]).length} 只、买 ${D.pending.filter(o => !o[1]).length} 只` :
+      `组合 ${pc(p.port)}，基准 ${pc(p.bench)}，超额 ${pc(p.excess)}；卖出 ${p.n_sell} 只、买入 ${p.n_buy} 只` +
+      (p.n_drop ? `、买入放弃 ${p.n_drop} 只` : '') + (p.n_wait ? `、卖出顺延 ${p.n_wait} 只` : '');
+    const skip = Object.keys(p.skipped || {}).map(k => `${SKIP[k] || k} ${p.skipped[k]} 只`).join('、');
+    $('#per-info').innerHTML = `信号日 <b>${cn(p.signal)}（${weekday(p.signal)}）</b> 收盘${when}；${stat}。` +
+      `信号日可评分 ${num(p.n_scored)} 只${skip ? `，未评分：${skip}` : ''}。`;
+  }
+  function go(j, scroll) {                       // select a period; `scroll` brings its list into view
+    cur = Math.max(0, Math.min(P.length - 1, j));
+    periodInfo(); renderPicks(); renderPeriodFills(); markNav(); markPeriods();
+    document.querySelectorAll('#periods tbody tr').forEach(tr => tr.classList.toggle('sel', +tr.dataset.j === cur));
+    if (scroll) $('#picks-anchor').scrollIntoView({behavior: 'smooth', block: 'start'});
+  }
+
+  // ---------- 月度收益、风险指标、同期参照
+  const who = c => `${nameOf(c)}<span class="sub code">${esc(D.codes[c])}</span>`;
+  function renderMonths() {
+    const ms = D.months, years = ms.length > 1 && ms[0].ym.slice(0, 4) !== ms[ms.length - 1].ym.slice(0, 4);
+    $('#months').innerHTML = '<thead><tr><th class="l">月份</th><th>组合</th><th>基准</th><th>超额</th></tr></thead><tbody>' +
+      ms.map(m => `<tr><td class="l">${years ? m.ym.slice(0, 4) + ' 年 ' : ''}${+m.ym.slice(4)} 月</td><td>${pc(m.port)}</td><td>${pc(m.bench)}</td><td>${pc(m.excess)}</td></tr>`).join('') +
+      `<tr class="hl"><td class="l">全期</td><td>${pc(S.ret)}</td><td>${pc(S.bench_ret)}</td><td>${pc(S.excess)}</td></tr></tbody>`;
+  }
+  function renderFacts() {
+    const a = v => pct(v, 1), dd = (m, d) => m == null ? '—' : `${a(m)}${d ? `<span class="sub">${md(d)} 见底</span>` : ''}`;
+    const rows = [
+      ['年化波动率', a(S.vol), a(S.bench_vol)], ['夏普比率', fx(S.sharpe), fx(S.bench_sharpe)],
+      ['最大回撤', dd(S.mdd, S.mdd_at), dd(S.bench_mdd, S.bench_mdd_at)],
+      ['期末回撤', pc(S.dd_last), pc(S.bench_dd_last)],
+      ['最大单日上涨', pc(S.best_day), pc(S.bench_best_day)], ['最大单日下跌', pc(S.worst_day), pc(S.bench_worst_day)],
+      ['日度胜率（收益高于基准）', plain(S.day_win), '—'], ['调仓期胜率（收益高于基准）', plain(S.period_win), '—'],
+      ['月度胜率（收益高于基准）', plain(S.month_win), '—'],
+    ];
+    $('#facts').innerHTML = '<thead><tr><th class="l">指标</th><th>组合</th><th>基准</th></tr></thead><tbody>' +
+      rows.map(r => `<tr><td class="l">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') + '</tbody>';
+  }
+  function renderReference() {
+    const Rf = D.reference;
+    if (!Rf) { $('#ref-block').classList.add('hide'); return; }       // no index closes stored for this window
+    const row = (name, ret, mdd, note, hl) => `<tr${hl ? ' class="hl"' : ''}><td class="l">${name}<span class="sub">${note}</span></td><td>${pc(ret)}</td><td>${pc(mdd)}</td></tr>`;
+    const p = Rf.pool;
+    $('#reference').innerHTML = '<thead><tr><th class="l">名称</th><th>区间收益</th><th>最大回撤</th></tr></thead><tbody>' +
+      row('组合（费后）', S.ret, S.mdd, `${S.n_days} 个交易日`, true) +
+      Rf.indices.map(x => row(esc(x.name), x.ret, x.mdd, '价格指数')).join('') +
+      (p ? row('股票池等权持有', p.ret, p.mdd, `${num(p.n)} 只，中位 ${pct(p.median, 1)}`) : '') +
+      row('基准', S.bench_ret, S.bench_mdd, `每 ${M.hold} 个交易日再平衡`) + '</tbody>';
+    $('#ref-note').textContent = `区间为 ${cn(Rf.start)} 收盘至 ${cn(Rf.end)} 收盘，与净值区间相同。指数为价格指数，不含股息；` +
+      '股票池等权持有是首个信号日有报价的全部股票池股票（含 ST）等权买入后不再调仓，按后复权价计算，含红利、不计费用，区间收益取各股票收益的均值，' +
+      `最大回撤按等权净值路径计算。指数点位取自 ${Rf.source}（${Rf.fetched} 取）。`;
+  }
+  // ---------- 调仓记录
+  function renderPeriods() {
+    $('#periods').innerHTML = `<thead><tr><th class="l">期次</th><th>信号日</th><th>执行日</th><th>卖出</th><th>买入</th><th>放弃</th><th>成交额（万元）</th><th>单边换手</th><th>费用（元）</th>` +
+      `<th>组合</th><th>基准</th><th>超额</th><th>前 ${M.keep_rank} 名 5 日</th><th>全池 5 日</th></tr></thead><tbody>` +
+      P.map((p, j) => {
+        const wait = p.i0 == null;
+        return `<tr class="click${j === cur ? ' sel' : ''}" data-j="${j}" title="查看第 ${p.i} 期的选股清单"><td class="l">第 ${p.i} 期</td><td>${md(p.signal)}</td>` +
+          `<td>${wait ? '待执行' : md(p.exec)}</td><td>${p.n_sell || ''}</td><td>${p.n_buy || ''}</td><td>${p.n_drop || ''}</td>` +
+          `<td>${wait ? '—' : num(p.amount / 1e4)}</td><td>${p.turnover == null ? '—' : pct(p.turnover, 0)}</td><td>${num(p.fees)}</td>` +
+          `<td>${pc(p.port)}</td><td>${pc(p.bench)}</td><td>${pc(p.excess)}</td><td>${wait ? '—' : pc(p.fwd_top)}</td><td>${wait ? '—' : pc(p.fwd_all)}</td></tr>`;
+      }).join('') + '</tbody>';
+  }
+
+  // ---------- 页签：平仓盈亏 / 成交明细 / 事件（可排序、可筛选、分页）
+  function renderRoundCards() {
+    const cards = [
+      ['p', S.win, 1, '胜率（已平仓）', `盈利 ${S.n_win} 笔 / 亏损 ${S.n_loss} 笔`, S.win != null && S.win < 0.5],
+      ['v', S.avg_ret, 2, '平均单笔收益', `中位数 ${pct(S.median)}`, false],
+      ['f', S.pf, 2, '盈亏比（总盈利 ÷ 总亏损）', `平均盈利 ${pct(S.avg_win, 1)} / 平均亏损 ${pct(S.avg_loss, 1)}`, S.pf != null && S.pf < 1],
+      ['f', S.avg_days, 1, '平均持有时间（交易日）', `盈利笔 ${fx(S.days_win, 1)} / 亏损笔 ${fx(S.days_loss, 1)}`, false],
+    ];
+    $('#round-cards').innerHTML = cards.map(c => {
+      const v = c[0] === 'f' ? fx(c[1], c[2]) : c[0] === 'p' ? plain(c[1], c[2]) : pct(c[1], c[2]);
+      return `<div class="tile"><div class="v ${c[0] === 'v' ? cls(c[1]) : c[5] ? 'warn' : ''}">${v}</div><div class="k">${c[3]}</div><div class="d">${c[4]}</div></div>`;
+    }).join('');
+  }
+  const COLS = {
+    rounds: [['买入日', 1], ['名称 / 代码', 0], ['股数', 3], ['买入价', 2], ['卖出日', 4], ['卖出价', 5], ['持有（交易日）', 11],
+             ['费用（元）', 7], ['红利（元）', 8], ['盈亏（元）', 9], ['收益率', 10]],
+    fills: [['日期', 0], ['方向', 2], ['名称 / 代码', 1], ['股数', 3], ['成交价', 4], ['成交额（元）', 5], ['费用（元）', 6],
+            ['信号日', 7], ['排名', 8], ['原因', 9]],
+    events: [['日期', 0], ['类型', 2], ['名称 / 代码', 1], ['说明', 3]],
+  };
+  function cell(tab, r) {
+    if (tab === 'rounds') return `<td>${md(r[1])}</td><td class="l">${who(r[0])}</td><td>${num(r[3])}</td><td>${fx(r[2])}</td>` +
+      `<td>${r[4] ? md(r[4]) : '持有中'}</td><td>${fx(r[14] ? r[15] : r[5])}</td><td>${r[11]}</td><td>${num(r[7], 2)}</td><td>${r[8] ? num(r[8], 2) : ''}</td>` +
+      `<td>${amt(r[9])}</td><td>${pc(r[10])}</td>`;
+    if (tab === 'fills') return `<td>${md(r[0])}</td><td class="l"><span class="act a${r[2] ? 3 : 1}">${r[2] ? '卖出' : '买入'}</span></td>` +
+      `<td class="l">${who(r[1])}</td><td>${num(r[3])}</td><td>${fx(r[4])}</td><td>${num(r[5])}</td><td>${num(r[6], 2)}</td><td>${md(r[7])}</td>` +
+      `<td>${r[8] || ''}</td><td class="l">${ACT[r[9]] || ACT[8]}</td>`;
+    return `<td>${md(r[0])}</td><td class="l"><span class="act ${EV_CLS[r[2]] || 'e9'}">${EV[r[2]] || EV[4]}</span></td>` +
+      `<td class="l">${who(r[1])}</td><td class="l" style="white-space:normal">${esc(r[3])}</td>`;
+  }
+  function renderTab() {
+    const v = view[active], cols = COLS[active], ni = active === 'rounds' ? 0 : 1;
+    const src = active === 'rounds' ? R : active === 'fills' ? D.trades : D.events, q = v.q.trim().toLowerCase();
+    const rows = (q ? src.filter(r => (D.names[r[ni]] + D.codes[r[ni]]).toLowerCase().includes(q)) : src.slice())
+      .sort((a, b) => { const x = a[v.key], y = b[v.key]; return x == null ? (y == null ? 0 : 1) : y == null ? -1 : (x < y ? -1 : x > y ? 1 : 0) * v.dir; });
+    const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
+    v.page = Math.min(v.page, pages - 1);
+    $('#tab-body').innerHTML = `<table class="${active === 'events' ? '' : 'tight'}"><thead><tr>` +
+      cols.map((c, i) => `<th class="st${c[1] === ni ? ' l' : ''}" data-c="${i}" title="排序">${c[0]}${v.key === c[1] ? `<span class="ar">${v.dir > 0 ? '▲' : '▼'}</span>` : ''}</th>`).join('') +
+      '</tr></thead><tbody>' + (rows.length ? rows.slice(v.page * PER_PAGE, (v.page + 1) * PER_PAGE).map(r => `<tr>${cell(active, r)}</tr>`).join('') :
+        `<tr><td colspan="${cols.length}" class="l">没有符合条件的记录。</td></tr>`) + '</tbody></table>';
+    $('#tab-note').textContent = `共 ${num(rows.length)} 条${q ? `（筛选自 ${num(src.length)} 条）` : ''}`;
+    $('#pager').innerHTML = `<button class="btn" data-pg="-1"${v.page ? '' : ' disabled'}>‹ 上一页</button>` +
+      `<span>第 ${v.page + 1} / ${pages} 页</span><button class="btn" data-pg="1"${v.page < pages - 1 ? '' : ' disabled'}>下一页 ›</button>`;
+  }
+  function setTab(name) {                        // the inner tabs of the trades page
+    active = name;
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.dataset.t === name));
+    $('#q').value = view[active].q;
+    renderTab();
+  }
+  function showTradesOf(name) {                  // from a holding: the round trips of that name
+    view.rounds.q = name; view.rounds.page = 0;
+    setTab('rounds'); showPage('trades', true);
+  }
+
+  // ---------- 持仓与待执行订单
+  function renderHoldings() {
+    const held = D.holdings, flt = held.reduce((a, h) => a + (h[4] || 0), 0);
+    $('#hold-tiles').innerHTML = [
+      ['权益（元）', num(S.equity), S.equity - M.capital, `初始资金 ${num(M.capital)} 元`],
+      ['持仓市值（元）', num(S.market_value), null, held.length ? `占权益 ${plain(S.market_value / S.equity, 1)}` : '空仓'],
+      ['可用现金（元）', num(S.cash), null, ''],
+      ['持仓浮盈亏（元）', flt ? amt(flt) : '0', null, held.length ? `${held.length} 只，按期末收盘价` : '没有持仓'],
+    ].map(t => `<div class="tile"><div class="v">${t[1]}</div><div class="k">${t[0]}</div><div class="d">${t[2] != null ? `${amt(t[2])} · ` : ''}${t[3]}</div></div>`).join('');
+    $('#hold-rows').innerHTML = '<thead><tr><th class="l">名称 / 代码</th><th>股数</th><th>成本价</th><th>期末收盘</th><th>浮动盈亏（元）</th><th>收益率</th><th>买入日</th><th>已持有（交易日）</th></tr></thead><tbody>' +
+      (held.length ? held.map(h => `<tr class="click" data-c="${h[0]}" title="查看这只股票的平仓盈亏"><td class="l">${who(h[0])}</td><td>${num(h[1])}</td>` +
+        `<td>${fx(h[2], 3)}</td><td>${fx(h[3])}</td><td>${amt(h[4])}</td><td>${pc(h[5])}</td><td>${md(h[6])}</td><td>${h[7]}</td></tr>`).join('') :
+        '<tr><td colspan="8" class="l">期末没有持仓。</td></tr>') + '</tbody>';
+    $('#holdings-note').textContent = `截至 ${cn(M.end)} 收盘。浮动盈亏 = 期末市值 − 买入成本（含费用），不含已记入现金的红利；成本价 = 买入成本 ÷ 股数。点击一行查看这只股票的平仓盈亏。`;
+    const pend = $('#pending-wrap');
+    if (M.awaiting && D.pending.length) {
+      const due = P[P.length - 1].exec, rows = D.pending.slice().sort((a, b) => b[1] - a[1]);     // sells first, as the engine fills them
+      pend.classList.remove('hide');
+      $('#pending-title').textContent = `待执行订单（${due ? md(due) : '下一交易日'} 开盘）`;
+      $('#pending').innerHTML = '<thead><tr><th>方向</th><th class="l">名称 / 代码</th><th>股数</th></tr></thead><tbody>' +
+        rows.map(o => `<tr><td><span class="act a${o[1] ? 3 : 1}">${o[1] ? '卖出' : '买入'}</span></td><td class="l">${who(o[0])}</td><td>${num(o[2])}</td></tr>`).join('') + '</tbody>';
+    } else {
+      pend.classList.add('hide');
+    }
+  }
+
+  // ---------- 规则与口径
+  function renderRules() {
+    const c = M.costs, wan = x => String(+(x * 1e4).toFixed(2)), nSeeds = Object.keys(M.weights[M.model[0]] || {}).length || 1, live = M.mode === 'live';
+    const models = M.model.map(m => {
+      const files = Object.keys(M.weights[m] || {}), t = M.training[m] || '', tr = t.match(/\((\d{4})-(\d{4}) \/ (\d{4})-(\d{4})/);
+      return `${m}：${files.length} 个权重${files.length ? '（' + files.map(f => f + '，sha256 ' + String(M.weights[m][f]).slice(0, 12) + '…').join('；') + '）' : ''}` +
+        `${tr ? `，训练 ${tr[1]}–${tr[2]} 年、验证 ${tr[3]}–${tr[4]} 年` : t ? '，' + t : ''}`;
+    }).join('；');
+    $('#rule-list').innerHTML = [
+      `<b>股票池：</b>沪深主板代码（600/601/603/605/000/001/002/003）且 2011 年以前上市的股票，含后来退市的；信号日停牌、ST 或历史不足的不打分。`,
+      `<b>模型：</b>${esc(M.model_cn)}。每只股票取最近 20 个交易日的量价指标渲染成 K 线图像，输出 5 个交易日后上涨的概率 P(涨)，${nSeeds} 个权重取平均。`,
+      `<b>调仓：</b>每 ${M.hold} 个交易日一次，信号日收盘打分排名；持仓仍排在前 ${M.keep_rank} 名就不卖，空出的仓位买入排名最高的新股票；每只约 ${num(M.capital / M.n_names)} 元，按整手下单。`,
+      `<b>成交：</b>下一交易日开盘先卖后买，都按开盘价；开盘涨停买不进则放弃，现金空置到下次调仓；停牌或开盘跌停卖不出，就等到下一个可成交的开盘。`,
+      `<b>费用：</b>佣金万分之 ${wan(c.commission)}（每笔最低 ${num(c.commission_min)} 元）、卖出印花税万分之 ${wan(c.stamp_duty)}、过户费万分之 ${wan(c.transfer_fee)}；` +
+      `持仓遇到除权除息，现金红利按 ${num(c.dividend_tax * 100)}% 税后入账，送股计入持股。`,
+      `<b>基准：</b>${esc(M.bench)}。`,
+    ].map(x => `<li>${x}</li>`).join('');
+    $('#sources').innerHTML = [
+      `<b>数据：</b>Tushare Pro 的日线行情、涨跌停价、ST 标记与分红记录；复权价为“收益累乘”的后复权（ret = 收盘 ÷ 前收盘 − 1）。`,
+      `<b>分期与月度：</b>区间收益 = 区间末收盘净值 ÷ 区间前一日收盘净值 − 1，各期连乘等于期末净值；超额 = 组合收益 − 基准收益。`,
+      `<b>年化与风险：</b>年化收益 = 期末净值 ^ (365 ÷ 日历天数) − 1；波动率与夏普按日收益年化（252 个交易日）。`,
+      `<b>单笔收益：</b>买入成本 = 成交额 + 费用；盈亏 = 卖出净得 + 持仓期间税后红利 − 买入成本；未平仓的按期末收盘价计。`,
+      `<b>名称：</b>股票名称取自数据源的当前简称，与信号当时可能不同（例如后来才被 ST 的股票）；是否 ST 按数据源的逐日 ST 标记判断，不看名称。`,
+      `<b>颜色：</b>红色 = 上涨 / 盈利 / 买入，绿色 = 下跌 / 亏损 / 卖出（行情软件的习惯）；琥珀色只用于提醒和强调。`,
+      `<b>权重：</b>${esc(models)}。`,
+      `<b>生成：</b>${esc(M.built)}，由 python -I scripts/paper.py report --name ${esc(M.name)} 从账户目录 runs/${esc(M.name)} 生成；回放引擎与线上模拟盘是同一套代码。`,
+    ].map(x => `<li>${x}</li>`).join('');
+    $('#callout-k').textContent = live ? '模拟盘不等于实盘' : '回放不等于实盘';
+    $('#callout-t').textContent = `：这是${live ? '按日线口径记账的模拟盘' : '用历史日线做的回放'}，只有一条路径：成交按开盘价、不含冲击成本与滑点，涨跌停与停牌只按上面的规则处理，` +
+      '实盘结果会低于此。模型权重只见过 2020 年及以前的数据，本区间对模型是样本外；但持仓只数、调仓间隔与保留缓冲是按 2021–2025 年收盘价口径的研究选定的，在次日开盘口径下没有验证过。';
+  }
+
+  // ---------- 事件绑定
+  function wire() {
+    document.querySelectorAll('.nav-i').forEach(b => b.addEventListener('click', () => showPage(b.dataset.v, true)));
+    window.addEventListener('hashchange', () => showPage(location.hash.slice(1), false));
+    if (!FULL) return;                                // the rest belongs to the four pages this page does not carry
+    $('#p-prev').addEventListener('click', () => go(cur - 1, false));
+    $('#p-next').addEventListener('click', () => go(cur + 1, false));
+    document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => { filter = b.dataset.f; renderPicks(); }));
+    $('#periods').addEventListener('click', e => { const tr = e.target.closest('tr[data-j]'); if (tr) go(+tr.dataset.j, true); });
+    document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setTab(b.dataset.t)));
+    $('#q').addEventListener('input', e => { view[active].q = e.target.value; view[active].page = 0; renderTab(); });
+    $('#tab-body').addEventListener('click', e => {
+      const th = e.target.closest('th.st');
+      if (!th) return;
+      const v = view[active], key = COLS[active][+th.dataset.c][1];
+      if (v.key === key) v.dir = -v.dir; else { v.key = key; v.dir = 1; }
+      v.page = 0; renderTab();
+    });
+    $('#pager').addEventListener('click', e => {
+      const pg = e.target.closest('button[data-pg]');
+      if (pg && !pg.disabled) { view[active].page += +pg.dataset.pg; renderTab(); }
+    });
+    $('#hold-rows').addEventListener('click', e => { const tr = e.target.closest('tr[data-c]'); if (tr) showTradesOf(D.names[+tr.dataset.c]); });
+    $('#pick-rows').addEventListener('pointermove', e => {      // one bar of a thumbnail: date and prices
+      const svg = e.target.closest('svg.kline');
+      if (!svg) { hideTip(); return; }
+      const p = P[cur], pk = D.picks[p.signal], k = +svg.dataset.k, bars = pk.bars[k], row = pk.rows[k], off = pk.ofs[k] || DEFAULT_OFS;
+      if (!bars) { hideTip(); return; }
+      const rect = svg.getBoundingClientRect(), x = (e.clientX - rect.left) * 150 / rect.width, pitch = (150 - 7) / (PAST + FUTURE);
+      let i = x < PAST * pitch ? Math.floor(x / pitch) : PAST + Math.floor((x - 7 - PAST * pitch) / pitch);
+      i = Math.max(0, Math.min(PAST + FUTURE - 1, i));
+      const b = barAt(bars, i);
+      if (!b || off[i] == null) { hideTip(); return; }
+      const o = off[i], d = D.axis[p.ai + o], prev = barAt(bars, i - 1), px = v => row[3] ? fx(v / 1000 * row[3]) : fx(v / 1000, 3) + '×';
+      const when = o === 0 ? '信号日' : o < 0 ? `信号日前 ${-o} 个交易日` : `信号日后 ${o} 个交易日`;
+      tip(e, `<b>${nameOf(row[1])}</b> ${when}${d ? '（' + md(d) + '）' : ''}<br>` +
+        `开 ${px(b[0])}　高 ${px(b[1])}　低 ${px(b[2])}　收 ${px(b[3])}<br>当日 ${pct(prev ? b[3] / prev[3] - 1 : b[3] / b[0] - 1)}` +
+        `${i >= PAST ? '　信号日收盘起 ' + pct(b[3] / 1000 - 1) : ''}`);
+    });
+    $('#pick-rows').addEventListener('pointerleave', hideTip);
+    document.addEventListener('keydown', e => {
+      if (page !== 'picks' || e.target.matches('input, textarea, button') || !P.length) return;
+      if (e.key === 'ArrowLeft') go(cur - 1, false); else if (e.key === 'ArrowRight') go(cur + 1, false);
+    });
+  }
+
+  // ---------- 装配
+  shell(); chartNav(); renderMonths(); renderFacts(); renderReference();
+  if (FULL) {                                         // the four pages behind the overview
+    chartPeriods(); chartHist(); renderPeriods(); renderRoundCards();
+    go(cur, false);
+    renderTab(); renderHoldings(); renderRules();
+  } else {
+    markNav();                                        // the overview alone still shades the last period
+  }
+  wire();
+  showPage(location.hash.slice(1), false);
+})();
+
+</script>
+</body>
+</html>
